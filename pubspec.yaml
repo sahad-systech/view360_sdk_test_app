@@ -43,7 +43,7 @@ dependencies:
     ^2.2.0
     # path: ../../view360directchat
   view360_call:
-    path: "../ call sdk setup/view360_call"
+    path: "/Users/sahad/syscare-team/sdk/view360_callsdk"
   flutter_callkit_incoming: ^2.5.8
   permission_handler: ^11.4.0
   shared_preferences: ^2.5.5
@@ -54,6 +54,7 @@ dependencies:
   firebase_core: ^4.15.2
   firebase_messaging: ^16.7.1
   firebase_analytics: ^12.6.1
+  material_ui: ^1.12.0
 
 dev_dependencies:
   flutter_test:

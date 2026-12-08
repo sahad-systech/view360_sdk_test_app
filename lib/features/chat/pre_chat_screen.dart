@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:view360_direct_chat_example/features/chat/chat_screen.dart';
@@ -110,8 +110,9 @@ class _PreChatScreenState extends State<PreChatScreen> {
                                 if (message.isNotEmpty &&
                                     name.isNotEmpty &&
                                     (email.isNotEmpty || phone.isNotEmpty)) {
-                                  final success = await context
-                                      .read<ChatProvider>()
+                                  final chatProvider = context
+                                      .read<ChatProvider>();
+                                  final success = await chatProvider
                                       .createSession(
                                         name: name,
                                         email: email,
@@ -119,23 +120,20 @@ class _PreChatScreenState extends State<PreChatScreen> {
                                         firstMessage: message,
                                       );
 
-                                  if (success && mounted) {
-                                    await context
-                                        .read<ChatProvider>()
-                                        .fetchHistory('');
-                                    if (mounted) {
-                                      Navigator.pushReplacement(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (context) =>
-                                              const ChatScreen(),
-                                        ),
-                                      );
-                                    }
-                                  } else if (mounted) {
-                                    final error = context
-                                        .read<ChatProvider>()
-                                        .errorMessage;
+                                  if (!context.mounted) return;
+
+                                  if (success) {
+                                    await chatProvider.fetchHistory('');
+                                    if (!context.mounted) return;
+                                    Navigator.pushReplacement(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (context) =>
+                                            const ChatScreen(),
+                                      ),
+                                    );
+                                  } else {
+                                    final error = chatProvider.errorMessage;
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
                                         content: Text(
