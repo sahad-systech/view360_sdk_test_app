@@ -31,6 +31,9 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
   Timer? _callTimer;
   late final AnimationController _pulseController;
   late final Animation<double> _pulseAnimation;
+  ChangeNotifier? _observedRoom;
+  bool _hasRemoteParticipant = false;
+  bool _isEndingCall = false;
 
   @override
   void initState() {
@@ -46,19 +49,56 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
     );
 
     widget.call.controller.addListener(_onCallStateChanged);
+    _attachRoomListenerIfNeeded();
 
-    // If call is already connected (normal flow from Screen 1), start the timer
-    if (widget.call.controller.state.status == View360CallStatus.connected) {
+    // Start the timer only when connected and the remote participant is in the room
+    if (widget.call.controller.state.status == View360CallStatus.connected &&
+        _hasRemoteParticipant) {
       _startTimer();
+    }
+  }
+
+  void _attachRoomListenerIfNeeded() {
+    final room = widget.call.liveKitService.room;
+    if (room == null || identical(_observedRoom, room)) return;
+    _observedRoom?.removeListener(_onRoomChanged);
+    _observedRoom = room;
+    room.addListener(_onRoomChanged);
+    if (room.remoteParticipants.isNotEmpty) {
+      _hasRemoteParticipant = true;
+    }
+  }
+
+  void _onRoomChanged() {
+    if (!mounted) return;
+    final room = widget.call.liveKitService.room;
+    if (room == null) return;
+
+    if (room.remoteParticipants.isNotEmpty) {
+      _hasRemoteParticipant = true;
+      if (widget.call.controller.state.status == View360CallStatus.connected &&
+          _callTimer == null) {
+        _startTimer();
+      }
+      setState(() {});
+    } else if (_hasRemoteParticipant &&
+        widget.call.liveKitService.isConnected &&
+        !_isEndingCall) {
+      _endCall();
     }
   }
 
   void _onCallStateChanged() {
     if (!mounted) return;
+    _attachRoomListenerIfNeeded();
     final state = widget.call.controller.state;
 
     if (state.status == View360CallStatus.connected) {
-      if (_callTimer == null) {
+      final room = widget.call.liveKitService.room;
+      if (room != null && room.remoteParticipants.isNotEmpty) {
+        _hasRemoteParticipant = true;
+      }
+      if (_hasRemoteParticipant && _callTimer == null) {
         _startTimer();
       }
     } else if (state.status == View360CallStatus.disconnected ||
@@ -85,6 +125,8 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
   void dispose() {
     _callTimer?.cancel();
     _pulseController.dispose();
+    _observedRoom?.removeListener(_onRoomChanged);
+    _observedRoom = null;
     widget.call.controller.removeListener(_onCallStateChanged);
     if (widget.disposeCallOnExit) {
       widget.call.dispose();
@@ -166,7 +208,10 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
   }
 
   Future<void> _endCall() async {
+    if (_isEndingCall) return;
+    _isEndingCall = true;
     _callTimer?.cancel();
+    _callTimer = null;
     try {
       await widget.call.disconnect();
     } catch (_) {}
@@ -246,7 +291,9 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                           animation: _pulseAnimation,
                           builder: (context, child) {
                             final isConnected =
-                                callState.status == View360CallStatus.connected;
+                                callState.status ==
+                                    View360CallStatus.connected &&
+                                _hasRemoteParticipant;
                             return Transform.scale(
                               scale: isConnected ? _pulseAnimation.value : 1.0,
                               child: Container(
@@ -512,6 +559,21 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
 
     switch (status) {
       case View360CallStatus.connected:
+        if (!_hasRemoteParticipant) {
+          bg = const Color(0xFF451A03);
+          border = const Color(0xFFD97706);
+          textColor = const Color(0xFFFBBF24);
+          label = 'Ringing';
+          leading = const SizedBox(
+            width: 9,
+            height: 9,
+            child: CircularProgressIndicator(
+              strokeWidth: 1.8,
+              color: Color(0xFFFBBF24),
+            ),
+          );
+          break;
+        }
         bg = const Color(0xFF064E3B);
         border = const Color(0xFF059669);
         textColor = const Color(0xFF34D399);
@@ -618,7 +680,9 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
   String _getStatusDescription(View360CallStatus status) {
     switch (status) {
       case View360CallStatus.connected:
-        return 'Voice call active';
+        return _hasRemoteParticipant
+            ? 'Voice call active'
+            : 'Waiting for participant to join...';
       case View360CallStatus.connecting:
         return 'Connecting to voice room...';
       case View360CallStatus.reconnecting:
