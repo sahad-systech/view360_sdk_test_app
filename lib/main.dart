@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:developer';
 
 import 'package:firebase_core/firebase_core.dart';
@@ -58,14 +57,7 @@ void main() async {
     ),
   );
 
-  // 5. Configure CallService with root navigator key and attach call listeners
-  CallService.instance.setNavigatorKey(rootNavigatorKey);
-  unawaited(
-    CallService.instance.initialize(
-      registerUserOnInit: false,
-      requestPermissionsOnInit: false,
-    ),
-  );
+  // 5. Configure CallService with root navigator key (initialized in VoiceCallDemoScreen)
   CallService.instance.setNavigatorKey(rootNavigatorKey);
 
   runApp(
