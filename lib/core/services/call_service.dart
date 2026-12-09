@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:developer';
 
 import 'package:material_ui/material_ui.dart';
@@ -23,6 +24,8 @@ class CallService extends ChangeNotifier {
   bool _isIncomingScreenOpen = false;
   bool _isActiveScreenOpen = false;
   bool _isInitializing = false;
+  Future<void>? _initFuture;
+  StreamSubscription<IncomingCallEvent>? _incomingCallStreamSub;
 
   /// The active SDK instance.
   View360Call? get call => _call;
@@ -60,10 +63,6 @@ class CallService extends ChangeNotifier {
     bool registerUserOnInit = true,
     bool requestPermissionsOnInit = true,
   }) async {
-    if (_isInitializing) return;
-    _isInitializing = true;
-    notifyListeners();
-
     final trimmedUserId = userId?.trim();
     final trimmedUserName = userName?.trim();
     final trimmedUserEmail = userEmail?.trim();
@@ -74,6 +73,44 @@ class CallService extends ChangeNotifier {
         trimmedUserEmail != null &&
         trimmedUserEmail.isNotEmpty;
 
+    if (_initFuture != null) {
+      await _initFuture;
+      if (!shouldRegisterUser &&
+          (trimmedUserId == null || trimmedUserId.isEmpty) &&
+          isInitialized) {
+        return;
+      }
+    }
+
+    final future = _performInitialize(
+      trimmedUserId: trimmedUserId,
+      trimmedUserName: trimmedUserName,
+      trimmedUserEmail: trimmedUserEmail,
+      shouldRegisterUser: shouldRegisterUser,
+      registerUserOnInit: registerUserOnInit,
+      requestPermissionsOnInit: requestPermissionsOnInit,
+    );
+    _initFuture = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_initFuture, future)) {
+        _initFuture = null;
+      }
+    }
+  }
+
+  Future<void> _performInitialize({
+    required String? trimmedUserId,
+    required String? trimmedUserName,
+    required String? trimmedUserEmail,
+    required bool shouldRegisterUser,
+    required bool registerUserOnInit,
+    required bool requestPermissionsOnInit,
+  }) async {
+    _isInitializing = true;
+    notifyListeners();
+
     if (trimmedUserId != null && trimmedUserId.isNotEmpty) {
       _currentUserId = trimmedUserId;
     }
@@ -82,7 +119,14 @@ class CallService extends ChangeNotifier {
       final effectiveExplicitUserId =
           (trimmedUserId != null && trimmedUserId.isNotEmpty)
           ? trimmedUserId
-          : (shouldRegisterUser ? null : _currentUserId);
+          : null;
+
+      debugPrint(
+        '[CallService] Initializing View360Call '
+        '(explicitUserId=$effectiveExplicitUserId, '
+        'registerUserOnInit=$registerUserOnInit, '
+        'shouldRegisterUser=$shouldRegisterUser)',
+      );
 
       final config = View360CallConfig(
         serverUrl: AppConstants.defaultLiveKitUrl,
@@ -93,9 +137,12 @@ class CallService extends ChangeNotifier {
         autoConnectOnAccept: true,
       );
 
-      // Clean up previous call listeners if re-initializing with new userId
+      // Clean up previous call instance and listeners if re-initializing
+      await _incomingCallStreamSub?.cancel();
+      _incomingCallStreamSub = null;
       if (_call != null) {
         _call!.controller.removeListener(_onCallControllerStateChanged);
+        _call!.dispose();
       }
 
       _call = View360Call(config: config);
@@ -120,9 +167,14 @@ class CallService extends ChangeNotifier {
 
       _call!.controller.addListener(_onCallControllerStateChanged);
 
+      debugPrint(
+        '[CallService] Initialized successfully for user: $resolvedUserId '
+        '(fcmTokenPresent=${_call!.fcmToken != null})',
+      );
       log('[CallService] Initialized successfully for user: $_currentUserId');
       notifyListeners();
     } catch (e, stackTrace) {
+      debugPrint('[CallService] Initialization error: $e');
       log(
         '[CallService] Initialization error: $e',
         error: e,
@@ -135,8 +187,23 @@ class CallService extends ChangeNotifier {
   }
 
   void _registerCallbacks(View360Call call) {
+    _incomingCallStreamSub = call.incomingCallStream.listen(
+      (_) {},
+      onError: (Object error, StackTrace stackTrace) {
+        debugPrint(
+          '[CallInvitation][CallService] Failed to parse/handle incoming call payload: $error',
+        );
+      },
+    );
+
     // 1. Incoming Call received (Foreground FCM)
     call.onIncomingCall = (IncomingCallEvent event) {
+      debugPrint(
+        '[CallInvitation][CallService] Incoming call triggered! '
+        'callId=${event.callId}, callerId=${event.callerId}, '
+        'callerName=${event.callerName}, receiverId=${event.receiverId}, '
+        'roomName=${event.roomName}',
+      );
       log(
         '[CallService] Incoming call received: ${event.callId} from ${event.callerId}',
       );
@@ -148,6 +215,10 @@ class CallService extends ChangeNotifier {
 
     // 2. Call Accepted (via native CallKit / notification action or SDK)
     call.onCallAccepted = (CallActionEvent action) {
+      debugPrint(
+        '[CallInvitation][CallService] Call accepted: ${action.callId} '
+        '(roomName=${action.roomName ?? action.extra['roomName']})',
+      );
       log('[CallService] Call accepted: ${action.callId}');
       _currentIncomingCall = null;
       _dismissIncomingCallScreen();
@@ -164,6 +235,9 @@ class CallService extends ChangeNotifier {
 
     // 3. Call Rejected (via native CallKit / notification action)
     call.onCallRejected = (CallActionEvent action) {
+      debugPrint(
+        '[CallInvitation][CallService] Call rejected: ${action.callId}',
+      );
       log('[CallService] Call rejected: ${action.callId}');
       _currentIncomingCall = null;
       _dismissIncomingCallScreen();
@@ -172,6 +246,9 @@ class CallService extends ChangeNotifier {
 
     // 4. Call Cancelled by Remote Caller
     call.onCallCancelled = (String callId) {
+      debugPrint(
+        '[CallInvitation][CallService] Call cancelled by caller: $callId',
+      );
       log('[CallService] Call cancelled by caller: $callId');
       if (_currentIncomingCall?.callId == callId) {
         _currentIncomingCall = null;
@@ -182,6 +259,9 @@ class CallService extends ChangeNotifier {
 
     // 5. Call Timeout (no answer)
     call.onCallTimeout = (CallActionEvent action) {
+      debugPrint(
+        '[CallInvitation][CallService] Call timeout: ${action.callId}',
+      );
       log('[CallService] Call timeout: ${action.callId}');
       _currentIncomingCall = null;
       _dismissIncomingCallScreen();
@@ -190,6 +270,7 @@ class CallService extends ChangeNotifier {
 
     // 6. Call Ended
     call.onCallEnded = (CallActionEvent action) {
+      debugPrint('[CallInvitation][CallService] Call ended: ${action.callId}');
       log('[CallService] Call ended: ${action.callId}');
       _currentIncomingCall = null;
       _dismissIncomingCallScreen();
@@ -206,16 +287,25 @@ class CallService extends ChangeNotifier {
 
   void _showIncomingCallScreen(IncomingCallEvent event) {
     if (_isIncomingScreenOpen || _isActiveScreenOpen) {
+      debugPrint(
+        '[CallInvitation][CallService] Incoming or active screen already open, skipping navigation',
+      );
       log('[CallService] Incoming or active screen already open, skipping navigation');
       return;
     }
 
     final nav = _navigatorKey?.currentState;
     if (nav == null) {
+      debugPrint(
+        '[CallInvitation][CallService] Navigator key not available for incoming call screen',
+      );
       log('[CallService] Navigator key not available for incoming call screen');
       return;
     }
 
+    debugPrint(
+      '[CallInvitation][CallService] Presenting IncomingCallScreen for callId=${event.callId}',
+    );
     _isIncomingScreenOpen = true;
     nav
         .push(
@@ -361,7 +451,9 @@ class CallService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _incomingCallStreamSub?.cancel();
     _call?.controller.removeListener(_onCallControllerStateChanged);
+    _call?.dispose();
     super.dispose();
   }
 }
