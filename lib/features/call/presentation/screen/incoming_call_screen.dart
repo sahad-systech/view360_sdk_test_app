@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:view360_call/view360_call.dart';
+import 'package:view360_call/view360_call.dart' hide CallService;
 import '../../../../core/services/call_service.dart';
 
 /// Screen displayed when an incoming voice call is received while the app is in the foreground.

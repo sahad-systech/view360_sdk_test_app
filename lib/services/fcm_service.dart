@@ -5,7 +5,7 @@ import 'dart:developer';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:view360_call/view360_call.dart';
+import 'package:view360_call/view360_call.dart' hide CallService;
 
 import '../core/services/call_service.dart';
 

@@ -5,7 +5,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:view360_call/view360_call.dart';
+import 'package:view360_call/view360_call.dart' hide CallService;
 import 'package:view360directchat/view360directchat.dart';
 
 import 'core/constants/app_constants.dart';

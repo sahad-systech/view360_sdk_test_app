@@ -135,9 +135,8 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
   }
 
   Future<void> _toggleSpeaker() async {
-    final isSpeakerOn = widget.call.controller.state.isSpeakerOn;
     try {
-      await widget.call.setSpeakerOn(!isSpeakerOn);
+      await widget.call.toggleSpeaker();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

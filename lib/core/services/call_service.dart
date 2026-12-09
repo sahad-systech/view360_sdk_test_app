@@ -24,6 +24,7 @@ class CallService extends ChangeNotifier {
   bool _isIncomingScreenOpen = false;
   bool _isActiveScreenOpen = false;
   bool _isInitializing = false;
+  final Set<String> _suppressedEndedCallIds = {};
   Future<void>? _initFuture;
   StreamSubscription<IncomingCallEvent>? _incomingCallStreamSub;
 
@@ -214,7 +215,7 @@ class CallService extends ChangeNotifier {
     };
 
     // 2. Call Accepted (via native CallKit / notification action or SDK)
-    call.onCallAccepted = (CallActionEvent action) {
+    call.onCallAccepted = (CallActionEvent action) async {
       debugPrint(
         '[CallInvitation][CallService] Call accepted: ${action.callId} '
         '(roomName=${action.roomName ?? action.extra['roomName']})',
@@ -229,6 +230,12 @@ class CallService extends ChangeNotifier {
           action.callerName ?? action.extra['callerName']?.toString();
 
       if (roomName.isNotEmpty) {
+        if (!call.config.autoConnectOnAccept) {
+          await call.connect(
+            roomName: roomName,
+            participantName: call.userId ?? _currentUserId,
+          );
+        }
         _showActiveCallScreen(roomName: roomName, callerName: callerName);
       }
     };
@@ -269,12 +276,20 @@ class CallService extends ChangeNotifier {
     };
 
     // 6. Call Ended
-    call.onCallEnded = (CallActionEvent action) {
+    call.onCallEnded = (CallActionEvent action) async {
       debugPrint('[CallInvitation][CallService] Call ended: ${action.callId}');
       log('[CallService] Call ended: ${action.callId}');
+      if (_suppressedEndedCallIds.remove(action.callId)) {
+        return;
+      }
       _currentIncomingCall = null;
       _dismissIncomingCallScreen();
       _dismissActiveCallScreen();
+      try {
+        await call.disconnect();
+      } catch (e) {
+        log('[CallService] Error disconnecting on call ended: $e');
+      }
       notifyListeners();
     };
   }
@@ -375,15 +390,20 @@ class CallService extends ChangeNotifier {
 
     if (_call == null) return;
 
+    _suppressedEndedCallIds.add(event.callId);
+    Future<void>.delayed(const Duration(seconds: 2), () {
+      _suppressedEndedCallIds.remove(event.callId);
+    });
+
     try {
-      // SDK dismisses native notification and connects if autoConnectOnAccept is false
-      // If autoConnectOnAccept is true, connect() is executed by acceptCall
+      // SDK dismisses native notification and connects to event.roomName
       await _call!.acceptCall(event);
       _showActiveCallScreen(
         roomName: event.roomName,
         callerName: event.callerName ?? event.callerId,
       );
     } catch (e, stackTrace) {
+      _suppressedEndedCallIds.remove(event.callId);
       log('[CallService] Error accepting call: $e', error: e, stackTrace: stackTrace);
     }
   }

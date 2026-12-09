@@ -3,7 +3,7 @@ import 'dart:developer';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:view360_call/view360_call.dart';
+import 'package:view360_call/view360_call.dart' hide CallService;
 import '../../../../core/services/call_service.dart';
 import 'active_call_screen.dart';
 
@@ -114,13 +114,31 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
       }
 
       final String? userId = call.userId;
-      final participantId =
-          _registeredUserId ?? userId ?? CallService.instance.currentUserId;
+      final participantName =
+          userId ?? _registeredUserId ?? CallService.instance.currentUserId;
 
-      // 4. Connect to room using target user ID as room name
+      // 4. Initiate the call via POST /api/calls/initiate and join the returned room
+      final res = await call.initiateCall(receiverId: targetUserId);
+      if (!res.success || res.data == null) {
+        final errorMsg = res.message.isNotEmpty
+            ? res.message
+            : 'Failed to initiate call';
+        debugPrint('Failed to initiate call: $errorMsg');
+        throw Exception(errorMsg);
+      }
+
+      final initiated = res.data!;
+      debugPrint('Call ID: ${initiated.callId}, status: ${initiated.status}');
+
+      final roomName = initiated.roomName.trim();
+      if (roomName.isEmpty) {
+        throw Exception('Call initiated without a valid room name');
+      }
+
+      // Join the LiveKit room created by /api/calls/initiate
       await call.connect(
-        roomName: targetUserId,
-        participantName: participantId,
+        roomName: roomName,
+        participantName: call.userId ?? participantName,
       );
 
       if (!mounted) return;
@@ -137,8 +155,8 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
           MaterialPageRoute(
             builder: (context) => ActiveCallScreen(
               call: call,
-              participantName: participantId,
-              roomName: targetUserId,
+              participantName: call.userId ?? participantName,
+              roomName: roomName,
             ),
           ),
         );
