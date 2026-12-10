@@ -47,7 +47,12 @@ class _IncomingCallScreenState extends State<IncomingCallScreen>
       _isActionProcessing = true;
     });
 
-    await CallService.instance.acceptCall(widget.event);
+    final res = await CallService.instance.acceptCall(widget.event);
+    if (mounted && !res.success) {
+      setState(() {
+        _isActionProcessing = false;
+      });
+    }
   }
 
   Future<void> _handleReject() async {
@@ -56,7 +61,12 @@ class _IncomingCallScreenState extends State<IncomingCallScreen>
       _isActionProcessing = true;
     });
 
-    await CallService.instance.rejectCall(widget.event);
+    final res = await CallService.instance.rejectCall(widget.event);
+    if (mounted && !res.success) {
+      setState(() {
+        _isActionProcessing = false;
+      });
+    }
   }
 
   @override

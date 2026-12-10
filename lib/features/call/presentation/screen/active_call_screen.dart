@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:view360_call/view360_call.dart';
+import 'package:view360_call/view360_call.dart' hide CallService;
+import '../../../../core/services/call_service.dart';
 
 /// Screen 2: Active Voice Call
 ///
@@ -11,6 +12,7 @@ class ActiveCallScreen extends StatefulWidget {
   final View360Call call;
   final String participantName;
   final String roomName;
+  final String? callId;
   final bool disposeCallOnExit;
 
   const ActiveCallScreen({
@@ -18,6 +20,7 @@ class ActiveCallScreen extends StatefulWidget {
     required this.call,
     required this.participantName,
     required this.roomName,
+    this.callId,
     this.disposeCallOnExit = false,
   });
 
@@ -84,7 +87,7 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
     } else if (_hasRemoteParticipant &&
         widget.call.liveKitService.isConnected &&
         !_isEndingCall) {
-      _endCall();
+      _endCall(remoteEnded: true);
     }
   }
 
@@ -207,14 +210,55 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
     }
   }
 
-  Future<void> _endCall() async {
+  Future<void> _endCall({bool remoteEnded = false}) async {
     if (_isEndingCall) return;
-    _isEndingCall = true;
+    if (mounted) {
+      setState(() {
+        _isEndingCall = true;
+      });
+    } else {
+      _isEndingCall = true;
+    }
     _callTimer?.cancel();
     _callTimer = null;
-    try {
-      await widget.call.disconnect();
-    } catch (_) {}
+
+    final effectiveCallId =
+        widget.callId ?? CallService.instance.activeCallId;
+    CallEndResponse? endResponse;
+
+    if (effectiveCallId != null && effectiveCallId.isNotEmpty) {
+      CallService.instance.suppressEndedNotification(effectiveCallId);
+      CallService.instance.clearActiveCallId(effectiveCallId);
+      try {
+        endResponse = await widget.call.endCall(callId: effectiveCallId);
+        if (endResponse.success && endResponse.data != null) {
+          debugPrint(
+            'Call ended (${endResponse.data!.status}), duration: ${endResponse.data!.duration}s',
+          );
+        } else {
+          debugPrint(
+            'End call failed (${endResponse.statusCode}): ${endResponse.message}',
+          );
+        }
+      } catch (e) {
+        debugPrint('End call error: $e');
+        try {
+          await widget.call.disconnect();
+        } catch (_) {}
+      }
+    } else {
+      try {
+        await widget.call.disconnect();
+      } catch (_) {}
+    }
+
+    if (!remoteEnded &&
+        endResponse != null &&
+        !endResponse.success &&
+        endResponse.message.isNotEmpty) {
+      CallService.instance.showErrorFeedback(endResponse.message);
+    }
+
     if (mounted) {
       Navigator.of(context).pop();
     }
@@ -238,31 +282,38 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
     final double controlButtonSize = (screenWidth * 0.18).clamp(62.0, 74.0);
     final double controlButtonSpacing = (screenWidth * 0.05).clamp(16.0, 24.0);
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF0B0F19), // Deep dark theme background
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            return SingleChildScrollView(
-              physics: const ClampingScrollPhysics(),
-              padding: EdgeInsets.symmetric(
-                horizontal: horizontalPadding,
-                vertical: 18.0,
-              ),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: constraints.maxHeight - 36,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _endCall();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFF0B0F19), // Deep dark theme background
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                physics: const ClampingScrollPhysics(),
+                padding: EdgeInsets.symmetric(
+                  horizontal: horizontalPadding,
+                  vertical: 18.0,
                 ),
-                child: IntrinsicHeight(
-                  child: Column(
-                    children: [
-                      // Top Bar: Back & Connection Status Indicator
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          InkWell(
-                            onTap: () => Navigator.of(context).maybePop(),
-                            borderRadius: BorderRadius.circular(10),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: constraints.maxHeight - 36,
+                  ),
+                  child: IntrinsicHeight(
+                    child: Column(
+                      children: [
+                        // Top Bar: Back & Connection Status Indicator
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            InkWell(
+                              onTap: _isEndingCall ? null : _endCall,
+                              borderRadius: BorderRadius.circular(10),
                             child: Container(
                               padding: const EdgeInsets.all(9),
                               decoration: BoxDecoration(
@@ -531,7 +582,8 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                             backgroundColor: const Color(0xFFDC2626),
                             borderColor: const Color(0xFFEF4444),
                             hasGlow: true,
-                            label: 'End Call',
+                            label: _isEndingCall ? 'Ending...' : 'End Call',
+                            enabled: !_isEndingCall,
                             onTap: _endCall,
                           ),
                         ],
@@ -544,6 +596,7 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
             );
           },
         ),
+      ),
       ),
     );
   }

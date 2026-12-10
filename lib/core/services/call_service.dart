@@ -17,6 +17,7 @@ class CallService extends ChangeNotifier {
 
   View360Call? _call;
   IncomingCallEvent? _currentIncomingCall;
+  String? _activeCallId;
   String _currentUserId = 'user-a';
 
   GlobalKey<NavigatorState>? _navigatorKey;
@@ -25,6 +26,7 @@ class CallService extends ChangeNotifier {
   bool _isActiveScreenOpen = false;
   bool _isInitializing = false;
   final Set<String> _suppressedEndedCallIds = {};
+  final Set<String> _inFlightAcceptCallIds = {};
   Future<void>? _initFuture;
   StreamSubscription<IncomingCallEvent>? _incomingCallStreamSub;
 
@@ -33,6 +35,9 @@ class CallService extends ChangeNotifier {
 
   /// The currently active incoming-call event, if any.
   IncomingCallEvent? get currentIncomingCall => _currentIncomingCall;
+
+  /// The active call ID for the ongoing or ringing call, if any.
+  String? get activeCallId => _activeCallId;
 
   /// The current user ID registered for calling.
   String get currentUserId => _currentUserId;
@@ -54,6 +59,68 @@ class CallService extends ChangeNotifier {
   /// Assigns the root [NavigatorState] key for routing call screens.
   void setNavigatorKey(GlobalKey<NavigatorState> key) {
     _navigatorKey = key;
+  }
+
+  /// Stores the active call identifier for caller or receiver lifecycle actions.
+  void setActiveCallId(String? callId) {
+    final trimmed = callId?.trim();
+    _activeCallId = (trimmed != null && trimmed.isNotEmpty) ? trimmed : null;
+  }
+
+  /// Clears the stored active call identifier if it matches [callId] (or unconditionally if omitted).
+  void clearActiveCallId([String? callId]) {
+    if (callId == null || _activeCallId == callId.trim()) {
+      _activeCallId = null;
+    }
+  }
+
+  /// Temporarily suppresses duplicate CallKit `ended` callbacks triggered when
+  /// dismissing a call notification programmatically.
+  void suppressEndedNotification(String callId) {
+    final trimmed = callId.trim();
+    if (trimmed.isEmpty) return;
+    _suppressedEndedCallIds.add(trimmed);
+    Future<void>.delayed(const Duration(seconds: 2), () {
+      _suppressedEndedCallIds.remove(trimmed);
+    });
+  }
+
+  /// Displays a non-blocking error banner/snackbar on the root [ScaffoldMessenger].
+  void showErrorFeedback(String message) {
+    final trimmed = message.trim();
+    if (trimmed.isEmpty) return;
+    final context = _navigatorKey?.currentContext;
+    if (context == null) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(trimmed),
+          backgroundColor: const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  /// Attaches a [View360Call] instance and registers lifecycle callbacks for testing.
+  @visibleForTesting
+  void attachCallForTesting(View360Call? call, {String? activeCallId}) {
+    _incomingCallStreamSub?.cancel();
+    _incomingCallStreamSub = null;
+    _call?.controller.removeListener(_onCallControllerStateChanged);
+    _call = call;
+    _activeCallId = activeCallId;
+    _currentIncomingCall = null;
+    _isIncomingScreenOpen = false;
+    _isActiveScreenOpen = false;
+    _inFlightAcceptCallIds.clear();
+    _suppressedEndedCallIds.clear();
+    if (call != null) {
+      _registerCallbacks(call);
+      call.controller.addListener(_onCallControllerStateChanged);
+    }
   }
 
   /// Initializes the View360Call SDK with the host app configuration.
@@ -135,7 +202,7 @@ class CallService extends ChangeNotifier {
         userId: effectiveExplicitUserId,
         userName: trimmedUserName,
         userEmail: trimmedUserEmail,
-        autoConnectOnAccept: true,
+        autoConnectOnAccept: false,
       );
 
       // Clean up previous call instance and listeners if re-initializing
@@ -221,33 +288,109 @@ class CallService extends ChangeNotifier {
         '(roomName=${action.roomName ?? action.extra['roomName']})',
       );
       log('[CallService] Call accepted: ${action.callId}');
+      if (_inFlightAcceptCallIds.contains(action.callId) ||
+          (_activeCallId == action.callId && _isActiveScreenOpen)) {
+        return;
+      }
+
+      _inFlightAcceptCallIds.add(action.callId);
+      suppressEndedNotification(action.callId);
       _currentIncomingCall = null;
-      _dismissIncomingCallScreen();
 
-      final roomName =
-          action.roomName ?? action.extra['roomName']?.toString() ?? '';
-      final callerName =
-          action.callerName ?? action.extra['callerName']?.toString();
+      try {
+        final CallAcceptResponse res = await call.acceptCallById(
+          callId: action.callId,
+          connectToRoom: true,
+        );
 
-      if (roomName.isNotEmpty) {
-        if (!call.config.autoConnectOnAccept) {
-          await call.connect(
+        if (!res.success || res.data == null) {
+          debugPrint(
+            '[CallService] Failed to accept call (${res.statusCode}): ${res.message}',
+          );
+          log(
+            '[CallService] Failed to accept call (${res.statusCode}): ${res.message}',
+          );
+          _suppressedEndedCallIds.remove(action.callId);
+          clearActiveCallId(action.callId);
+          _dismissIncomingCallScreen();
+          showErrorFeedback(
+            res.message.isNotEmpty ? res.message : 'Failed to accept call',
+          );
+          notifyListeners();
+          return;
+        }
+
+        final accepted = res.data!;
+        final activeCallId = accepted.callId.isNotEmpty
+            ? accepted.callId
+            : action.callId;
+        _activeCallId = activeCallId;
+        debugPrint('Joined room: ${accepted.roomName}');
+        _dismissIncomingCallScreen();
+
+        final roomName = accepted.roomName.isNotEmpty
+            ? accepted.roomName
+            : (action.roomName ?? action.extra['roomName']?.toString() ?? '');
+        final callerName =
+            action.callerName ??
+            action.extra['callerName']?.toString() ??
+            action.callerId;
+
+        if (roomName.isNotEmpty) {
+          _showActiveCallScreen(
+            callId: activeCallId,
             roomName: roomName,
-            participantName: call.userId ?? _currentUserId,
+            callerName: callerName,
           );
         }
-        _showActiveCallScreen(roomName: roomName, callerName: callerName);
+        notifyListeners();
+      } catch (e, stackTrace) {
+        _suppressedEndedCallIds.remove(action.callId);
+        clearActiveCallId(action.callId);
+        _dismissIncomingCallScreen();
+        log(
+          '[CallService] Error accepting call by ID: $e',
+          error: e,
+          stackTrace: stackTrace,
+        );
+        showErrorFeedback(e.toString().replaceFirst('Exception: ', ''));
+        notifyListeners();
+      } finally {
+        _inFlightAcceptCallIds.remove(action.callId);
       }
     };
 
     // 3. Call Rejected (via native CallKit / notification action)
-    call.onCallRejected = (CallActionEvent action) {
+    call.onCallRejected = (CallActionEvent action) async {
       debugPrint(
         '[CallInvitation][CallService] Call rejected: ${action.callId}',
       );
       log('[CallService] Call rejected: ${action.callId}');
+      suppressEndedNotification(action.callId);
       _currentIncomingCall = null;
+      clearActiveCallId(action.callId);
       _dismissIncomingCallScreen();
+
+      try {
+        final CallRejectResponse res = await call.rejectCallById(
+          callId: action.callId,
+        );
+        if (res.success) {
+          debugPrint('Call rejected at ${res.data?.endedAt}');
+        } else {
+          debugPrint('Reject failed (${res.statusCode}): ${res.message}');
+          if (res.message.isNotEmpty) {
+            showErrorFeedback(res.message);
+          }
+        }
+      } catch (e, stackTrace) {
+        log(
+          '[CallService] Error rejecting call by ID: $e',
+          error: e,
+          stackTrace: stackTrace,
+        );
+        showErrorFeedback(e.toString().replaceFirst('Exception: ', ''));
+      }
       notifyListeners();
     };
 
@@ -257,8 +400,9 @@ class CallService extends ChangeNotifier {
         '[CallInvitation][CallService] Call cancelled by caller: $callId',
       );
       log('[CallService] Call cancelled by caller: $callId');
-      if (_currentIncomingCall?.callId == callId) {
+      if (_currentIncomingCall?.callId == callId || _activeCallId == callId) {
         _currentIncomingCall = null;
+        clearActiveCallId(callId);
         _dismissIncomingCallScreen();
         notifyListeners();
       }
@@ -271,6 +415,7 @@ class CallService extends ChangeNotifier {
       );
       log('[CallService] Call timeout: ${action.callId}');
       _currentIncomingCall = null;
+      clearActiveCallId(action.callId);
       _dismissIncomingCallScreen();
       notifyListeners();
     };
@@ -282,13 +427,31 @@ class CallService extends ChangeNotifier {
       if (_suppressedEndedCallIds.remove(action.callId)) {
         return;
       }
+      final wasActiveCall = _activeCallId == action.callId;
       _currentIncomingCall = null;
+      clearActiveCallId(action.callId);
       _dismissIncomingCallScreen();
       _dismissActiveCallScreen();
-      try {
-        await call.disconnect();
-      } catch (e) {
-        log('[CallService] Error disconnecting on call ended: $e');
+      if (wasActiveCall) {
+        suppressEndedNotification(action.callId);
+        try {
+          final res = await call.endCall(callId: action.callId);
+          if (res.success && res.data != null) {
+            debugPrint(
+              'Call ended (${res.data!.status}), duration: ${res.data!.duration}s',
+            );
+          } else {
+            debugPrint('End call failed (${res.statusCode}): ${res.message}');
+          }
+        } catch (e) {
+          log('[CallService] Error ending call on call ended: $e');
+        }
+      } else {
+        try {
+          await call.disconnect();
+        } catch (e) {
+          log('[CallService] Error disconnecting on call ended: $e');
+        }
       }
       notifyListeners();
     };
@@ -344,6 +507,7 @@ class CallService extends ChangeNotifier {
   }
 
   void _showActiveCallScreen({
+    required String callId,
     required String roomName,
     String? callerName,
   }) {
@@ -361,6 +525,7 @@ class CallService extends ChangeNotifier {
           MaterialPageRoute(
             builder: (context) => ActiveCallScreen(
               call: _call!,
+              callId: callId,
               participantName: _currentUserId,
               roomName: roomName,
             ),
@@ -383,57 +548,160 @@ class CallService extends ChangeNotifier {
 
   // --- Public Call Action Methods ---
 
-  /// Accepts an incoming call from in-app UI.
-  Future<void> acceptCall(IncomingCallEvent event) async {
-    _dismissIncomingCallScreen();
-    _currentIncomingCall = null;
+  /// Accepts an incoming call from in-app UI via `POST /api/calls/accept`.
+  Future<CallAcceptResponse> acceptCall(IncomingCallEvent event) async {
+    if (_call == null) {
+      _dismissIncomingCallScreen();
+      _currentIncomingCall = null;
+      const err = CallAcceptResponse(
+        success: false,
+        message: 'Call service is not initialized.',
+      );
+      showErrorFeedback(err.message);
+      notifyListeners();
+      return err;
+    }
 
-    if (_call == null) return;
+    if (_inFlightAcceptCallIds.contains(event.callId)) {
+      return const CallAcceptResponse(
+        success: false,
+        message: 'Call accept already in progress.',
+      );
+    }
 
-    _suppressedEndedCallIds.add(event.callId);
-    Future<void>.delayed(const Duration(seconds: 2), () {
-      _suppressedEndedCallIds.remove(event.callId);
-    });
+    _inFlightAcceptCallIds.add(event.callId);
+    suppressEndedNotification(event.callId);
 
     try {
-      // SDK dismisses native notification and connects to event.roomName
-      await _call!.acceptCall(event);
-      _showActiveCallScreen(
-        roomName: event.roomName,
-        callerName: event.callerName ?? event.callerId,
+      // SDK dismisses native notification, calls POST /api/calls/accept,
+      // and connects to LiveKit using the returned serverUrl and receiver token.
+      final CallAcceptResponse res = await _call!.acceptCall(event);
+      _currentIncomingCall = null;
+
+      if (res.success && res.data != null) {
+        final accepted = res.data!;
+        final activeCallId = accepted.callId.isNotEmpty
+            ? accepted.callId
+            : event.callId;
+        _activeCallId = activeCallId;
+        debugPrint('Joined room: ${accepted.roomName}');
+        _dismissIncomingCallScreen();
+
+        final roomName = accepted.roomName.isNotEmpty
+            ? accepted.roomName
+            : event.roomName;
+        _showActiveCallScreen(
+          callId: activeCallId,
+          roomName: roomName,
+          callerName: event.callerName ?? event.callerId,
+        );
+        notifyListeners();
+        return res;
+      }
+
+      debugPrint('Accept failed (${res.statusCode}): ${res.message}');
+      _suppressedEndedCallIds.remove(event.callId);
+      clearActiveCallId(event.callId);
+      _dismissIncomingCallScreen();
+      showErrorFeedback(
+        res.message.isNotEmpty ? res.message : 'Failed to accept call',
       );
+      notifyListeners();
+      return res;
     } catch (e, stackTrace) {
       _suppressedEndedCallIds.remove(event.callId);
-      log('[CallService] Error accepting call: $e', error: e, stackTrace: stackTrace);
+      _currentIncomingCall = null;
+      clearActiveCallId(event.callId);
+      _dismissIncomingCallScreen();
+      log(
+        '[CallService] Error accepting call: $e',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      final message = e.toString().replaceFirst('Exception: ', '');
+      showErrorFeedback(message);
+      notifyListeners();
+      return CallAcceptResponse(success: false, message: message);
+    } finally {
+      _inFlightAcceptCallIds.remove(event.callId);
     }
   }
 
-  /// Rejects an incoming call from in-app UI.
-  Future<void> rejectCall(IncomingCallEvent event) async {
-    _dismissIncomingCallScreen();
+  /// Rejects an incoming call from in-app UI via `POST /api/calls/reject`.
+  Future<CallRejectResponse> rejectCall(IncomingCallEvent event) async {
     _currentIncomingCall = null;
+    clearActiveCallId(event.callId);
+    _dismissIncomingCallScreen();
 
-    if (_call != null) {
-      try {
-        await _call!.rejectCall(event);
-      } catch (e) {
-        log('[CallService] Error rejecting call: $e');
-      }
+    if (_call == null) {
+      notifyListeners();
+      return const CallRejectResponse(
+        success: false,
+        message: 'Call service is not initialized.',
+      );
     }
-    notifyListeners();
+
+    suppressEndedNotification(event.callId);
+
+    try {
+      final CallRejectResponse res = await _call!.rejectCall(event);
+      if (res.success) {
+        debugPrint('Call rejected at ${res.data?.endedAt}');
+      } else {
+        debugPrint('Reject failed (${res.statusCode}): ${res.message}');
+        if (res.message.isNotEmpty) {
+          showErrorFeedback(res.message);
+        }
+      }
+      notifyListeners();
+      return res;
+    } catch (e) {
+      log('[CallService] Error rejecting call: $e');
+      final message = e.toString().replaceFirst('Exception: ', '');
+      showErrorFeedback(message);
+      notifyListeners();
+      return CallRejectResponse(success: false, message: message);
+    }
   }
 
-  /// Ends the active call and disconnects from LiveKit.
-  Future<void> endCall() async {
+  /// Ends the active call via `POST /api/calls/end` and disconnects from LiveKit.
+  Future<CallEndResponse?> endCall({String? callId}) async {
+    final effectiveCallId = (callId != null && callId.trim().isNotEmpty)
+        ? callId.trim()
+        : _activeCallId;
+    _activeCallId = null;
     _dismissActiveCallScreen();
+
+    CallEndResponse? res;
     if (_call != null) {
-      try {
-        await _call!.disconnect();
-      } catch (e) {
-        log('[CallService] Error disconnecting call: $e');
+      if (effectiveCallId != null && effectiveCallId.isNotEmpty) {
+        suppressEndedNotification(effectiveCallId);
+        try {
+          res = await _call!.endCall(callId: effectiveCallId);
+          if (res.success && res.data != null) {
+            debugPrint(
+              'Call ended (${res.data!.status}), duration: ${res.data!.duration}s',
+            );
+          } else {
+            debugPrint('End call failed (${res.statusCode}): ${res.message}');
+            if (res.message.isNotEmpty) {
+              showErrorFeedback(res.message);
+            }
+          }
+        } catch (e) {
+          log('[CallService] Error ending call: $e');
+          showErrorFeedback(e.toString().replaceFirst('Exception: ', ''));
+        }
+      } else {
+        try {
+          await _call!.disconnect();
+        } catch (e) {
+          log('[CallService] Error disconnecting call: $e');
+        }
       }
     }
     notifyListeners();
+    return res;
   }
 
   /// Requests notification and microphone permissions at runtime,

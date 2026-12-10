@@ -8,12 +8,7 @@ import 'package:view360_call/view360_call.dart' hide CallService;
 import '../../../../core/services/call_service.dart';
 import 'active_call_screen.dart';
 
-enum _WaitForReceiverResult {
-  accepted,
-  cancelled,
-  timedOut,
-  disconnected,
-}
+enum _WaitForReceiverResult { accepted, cancelled, timedOut, disconnected }
 
 class VoiceCallDemoScreen extends StatefulWidget {
   final String userName;
@@ -99,7 +94,15 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
   void dispose() {
     _completeWaiter(_WaitForReceiverResult.cancelled);
     _cleanupWaitListeners();
+    final callId = _activeCallId;
+    _activeCallId = null;
+    CallService.instance.clearActiveCallId(callId);
     if (_isConnecting || _isRinging) {
+      if (_isRinging && callId != null && callId.isNotEmpty) {
+        CallService.instance.call
+            ?.cancelCall(callId)
+            .then<void>((_) {}, onError: (_) {});
+      }
       CallService.instance.call?.disconnect().catchError((_) {});
     }
     _targetUserIdController.dispose();
@@ -180,6 +183,7 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
     final call = CallService.instance.call;
     final callId = _activeCallId;
     _activeCallId = null;
+    CallService.instance.clearActiveCallId(callId);
 
     if (mounted) {
       setState(() {
@@ -191,14 +195,31 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
     }
 
     if (call != null) {
+      if (callId != null && callId.isNotEmpty) {
+        try {
+          final CallCancelResponse res = await call.cancelCall(callId);
+          if (res.success) {
+            debugPrint('Call cancelled at ${res.data?.endedAt}');
+          } else {
+            debugPrint('Cancel failed (${res.statusCode}): ${res.message}');
+            if (mounted && res.message.isNotEmpty) {
+              setState(() {
+                _errorMessage = res.message;
+              });
+            }
+          }
+        } catch (e) {
+          debugPrint('Cancel failed: $e');
+          if (mounted) {
+            setState(() {
+              _errorMessage = e.toString().replaceFirst('Exception: ', '');
+            });
+          }
+        }
+      }
       try {
         await call.disconnect();
       } catch (_) {}
-      if (callId != null && callId.isNotEmpty) {
-        try {
-          await call.cancelCall(callId);
-        } catch (_) {}
-      }
     }
   }
 
@@ -249,6 +270,7 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
 
       final initiated = res.data!;
       _activeCallId = initiated.callId;
+      CallService.instance.setActiveCallId(initiated.callId);
       debugPrint('Call ID: ${initiated.callId}, status: ${initiated.status}');
 
       final roomName = initiated.roomName.trim();
@@ -298,6 +320,7 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
             MaterialPageRoute(
               builder: (context) => ActiveCallScreen(
                 call: call,
+                callId: initiated.callId,
                 participantName: call.userId ?? participantName,
                 roomName: roomName,
               ),
@@ -306,6 +329,7 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
 
           // Reset state after returning from call screen
           _activeCallId = null;
+          CallService.instance.clearActiveCallId(initiated.callId);
           if (mounted) {
             setState(() {
               _connectionStatus = View360CallStatus.disconnected;
@@ -315,6 +339,7 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
 
         case _WaitForReceiverResult.cancelled:
           _activeCallId = null;
+          CallService.instance.clearActiveCallId(initiated.callId);
           setState(() {
             _isConnecting = false;
             _isRinging = false;
@@ -324,18 +349,32 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
 
         case _WaitForReceiverResult.timedOut:
           _activeCallId = null;
+          CallService.instance.clearActiveCallId(initiated.callId);
+          String timeoutMessage =
+              'No answer. The receiver did not accept the call.';
           try {
-            await call.disconnect();
+            final CallCancelResponse cancelRes =
+                await call.cancelCall(initiated.callId);
+            if (cancelRes.success) {
+              debugPrint('Call cancelled at ${cancelRes.data?.endedAt}');
+            } else {
+              debugPrint(
+                'Cancel failed (${cancelRes.statusCode}): ${cancelRes.message}',
+              );
+              if (cancelRes.message.isNotEmpty) {
+                timeoutMessage = cancelRes.message;
+              }
+            }
           } catch (_) {}
           try {
-            await call.cancelCall(initiated.callId);
+            await call.disconnect();
           } catch (_) {}
           if (!mounted) return;
           setState(() {
             _isConnecting = false;
             _isRinging = false;
             _connectionStatus = View360CallStatus.disconnected;
-            _errorMessage = 'No answer. The receiver did not accept the call.';
+            _errorMessage = timeoutMessage;
           });
           break;
 
@@ -348,6 +387,7 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
     } catch (e) {
       log(e.toString());
       _cleanupWaitListeners();
+      CallService.instance.clearActiveCallId(_activeCallId);
       _activeCallId = null;
       try {
         await CallService.instance.call?.disconnect();
@@ -581,7 +621,9 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
                             child: ElevatedButton(
                               onPressed: _isRinging
                                   ? _cancelOutgoingCall
-                                  : (_isConnecting ? null : _connectAndJoinRoom),
+                                  : (_isConnecting
+                                        ? null
+                                        : _connectAndJoinRoom),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: _isRinging
                                     ? const Color(0xFFDC2626)
