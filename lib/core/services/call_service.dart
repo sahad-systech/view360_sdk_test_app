@@ -300,7 +300,7 @@ class CallService extends ChangeNotifier {
       try {
         final CallAcceptResponse res = await call.acceptCallById(
           callId: action.callId,
-          connectToRoom: true,
+          connectToRoom: false,
         );
 
         if (!res.success || res.data == null) {
@@ -320,30 +320,20 @@ class CallService extends ChangeNotifier {
           return;
         }
 
-        final accepted = res.data!;
-        final activeCallId = accepted.callId.isNotEmpty
-            ? accepted.callId
-            : action.callId;
-        _activeCallId = activeCallId;
-        debugPrint('Joined room: ${accepted.roomName}');
-        _dismissIncomingCallScreen();
-
-        final roomName = accepted.roomName.isNotEmpty
-            ? accepted.roomName
-            : (action.roomName ?? action.extra['roomName']?.toString() ?? '');
+        final fallbackRoomName =
+            action.roomName ?? action.extra['roomName']?.toString() ?? '';
         final callerName =
             action.callerName ??
             action.extra['callerName']?.toString() ??
             action.callerId;
 
-        if (roomName.isNotEmpty) {
-          _showActiveCallScreen(
-            callId: activeCallId,
-            roomName: roomName,
-            callerName: callerName,
-          );
-        }
-        notifyListeners();
+        await _handleAcceptedCallConnection(
+          call: call,
+          accepted: res.data!,
+          fallbackCallId: action.callId,
+          fallbackRoomName: fallbackRoomName,
+          callerName: callerName,
+        );
       } catch (e, stackTrace) {
         _suppressedEndedCallIds.remove(action.callId);
         clearActiveCallId(action.callId);
@@ -362,6 +352,16 @@ class CallService extends ChangeNotifier {
 
     // 3. Call Rejected (via native CallKit / notification action)
     call.onCallRejected = (CallActionEvent action) async {
+      final trimmedCallId = action.callId.trim();
+      if (_inFlightAcceptCallIds.contains(action.callId) ||
+          _inFlightAcceptCallIds.contains(trimmedCallId) ||
+          _activeCallId == trimmedCallId ||
+          _suppressedEndedCallIds.contains(trimmedCallId)) {
+        debugPrint(
+          '[CallInvitation][CallService] Ignoring suppressed/stale reject for ${action.callId}',
+        );
+        return;
+      }
       debugPrint(
         '[CallInvitation][CallService] Call rejected: ${action.callId}',
       );
@@ -468,7 +468,9 @@ class CallService extends ChangeNotifier {
       debugPrint(
         '[CallInvitation][CallService] Incoming or active screen already open, skipping navigation',
       );
-      log('[CallService] Incoming or active screen already open, skipping navigation');
+      log(
+        '[CallService] Incoming or active screen already open, skipping navigation',
+      );
       return;
     }
 
@@ -546,6 +548,56 @@ class CallService extends ChangeNotifier {
     }
   }
 
+  /// Navigates to [ActiveCallScreen] immediately after a call is accepted on
+  /// the backend, then connects to the LiveKit room so connection delays or
+  /// errors are surfaced inside [ActiveCallScreen] rather than blocking UI entry.
+  Future<void> _handleAcceptedCallConnection({
+    required View360Call call,
+    required AcceptedCall accepted,
+    required String fallbackCallId,
+    required String fallbackRoomName,
+    String? callerName,
+  }) async {
+    final activeCallId = accepted.callId.isNotEmpty
+        ? accepted.callId
+        : fallbackCallId;
+    _activeCallId = activeCallId;
+    debugPrint(
+      'Accepted call $activeCallId, connecting to room: ${accepted.roomName}',
+    );
+    _dismissIncomingCallScreen();
+
+    final roomName = accepted.roomName.isNotEmpty
+        ? accepted.roomName
+        : fallbackRoomName;
+
+    if (roomName.isNotEmpty) {
+      _showActiveCallScreen(
+        callId: activeCallId,
+        roomName: roomName,
+        callerName: callerName,
+      );
+    }
+    notifyListeners();
+
+    try {
+      await call.connectToAcceptedCall(
+        accepted,
+        fallbackRoomName: roomName,
+      );
+    } catch (e, stackTrace) {
+      log(
+        '[CallService] Error connecting to accepted call room: $e',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      if (_activeCallId == activeCallId) {
+        showErrorFeedback(e.toString().replaceFirst('Exception: ', ''));
+      }
+      notifyListeners();
+    }
+  }
+
   // --- Public Call Action Methods ---
 
   /// Accepts an incoming call from in-app UI via `POST /api/calls/accept`.
@@ -573,29 +625,22 @@ class CallService extends ChangeNotifier {
     suppressEndedNotification(event.callId);
 
     try {
-      // SDK dismisses native notification, calls POST /api/calls/accept,
-      // and connects to LiveKit using the returned serverUrl and receiver token.
-      final CallAcceptResponse res = await _call!.acceptCall(event);
+      // SDK dismisses native notification and calls POST /api/calls/accept first,
+      // then connects to LiveKit once ActiveCallScreen is presented.
+      final CallAcceptResponse res = await _call!.acceptCall(
+        event,
+        connectToRoom: false,
+      );
       _currentIncomingCall = null;
 
       if (res.success && res.data != null) {
-        final accepted = res.data!;
-        final activeCallId = accepted.callId.isNotEmpty
-            ? accepted.callId
-            : event.callId;
-        _activeCallId = activeCallId;
-        debugPrint('Joined room: ${accepted.roomName}');
-        _dismissIncomingCallScreen();
-
-        final roomName = accepted.roomName.isNotEmpty
-            ? accepted.roomName
-            : event.roomName;
-        _showActiveCallScreen(
-          callId: activeCallId,
-          roomName: roomName,
+        await _handleAcceptedCallConnection(
+          call: _call!,
+          accepted: res.data!,
+          fallbackCallId: event.callId,
+          fallbackRoomName: event.roomName,
           callerName: event.callerName ?? event.callerId,
         );
-        notifyListeners();
         return res;
       }
 
@@ -723,7 +768,9 @@ class CallService extends ChangeNotifier {
         final canUseFSI = await FlutterCallkitIncoming.canUseFullScreenIntent();
         log('[CallService] canUseFullScreenIntent: $canUseFSI');
         if (canUseFSI == false) {
-          log('[CallService] Requesting Full-Screen Intent permission in system settings');
+          log(
+            '[CallService] Requesting Full-Screen Intent permission in system settings',
+          );
           await FlutterCallkitIncoming.requestFullIntentPermission();
         }
       } catch (e) {

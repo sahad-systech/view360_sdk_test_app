@@ -449,12 +449,16 @@ class _ActiveCallScreenState extends State<ActiveCallScreen>
                               color: Color(0xFF94A3B8),
                             ),
                             const SizedBox(width: 6),
-                            Text(
-                              'Room: ${widget.roomName}',
-                              style: GoogleFonts.inter(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                                color: const Color(0xFFCBD5E1),
+                            Flexible(
+                              child: Text(
+                                'Room: ${widget.roomName}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  color: const Color(0xFFCBD5E1),
+                                ),
                               ),
                             ),
                           ],
