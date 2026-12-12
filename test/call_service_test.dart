@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -5,12 +7,29 @@ import 'package:material_ui/material_ui.dart';
 import 'package:view360_call/view360_call.dart' as sdk;
 import 'package:view360_direct_chat_example/core/services/call_service.dart';
 import 'package:view360_direct_chat_example/features/call/presentation/screen/active_call_screen.dart';
+import 'package:view360_direct_chat_example/features/call/presentation/screen/call_connection_screen.dart';
 import 'package:view360_direct_chat_example/features/call/presentation/screen/incoming_call_screen.dart';
 
 class _FakeLiveKitService extends sdk.LiveKitService {
   final List<({String serverUrl, String token})> connectCalls = [];
   int disconnectCount = 0;
   Object? nextConnectError;
+  Completer<void>? nextConnectCompleter;
+
+  @override
+  Future<sdk.LiveKitTokenResponse> genLiveKitToken({
+    required String roomName,
+    required String participantName,
+    String? baseUrl,
+  }) async {
+    return sdk.LiveKitTokenResponse(
+      serverUrl: 'wss://livekit.example.com',
+      participantName: participantName,
+      roomName: roomName,
+      token: 'caller-jwt',
+      statusCode: 200,
+    );
+  }
 
   @override
   Future<void> connect({
@@ -18,6 +37,9 @@ class _FakeLiveKitService extends sdk.LiveKitService {
     required String token,
   }) async {
     connectCalls.add((serverUrl: serverUrl, token: token));
+    if (nextConnectCompleter != null) {
+      await nextConnectCompleter!.future;
+    }
     if (nextConnectError != null) {
       throw nextConnectError!;
     }
@@ -30,10 +52,25 @@ class _FakeLiveKitService extends sdk.LiveKitService {
 }
 
 class _FakeSdkCallService extends sdk.CallService {
+  final List<String> initiatedReceiverIds = [];
   final List<String> acceptedCallIds = [];
   final List<String> rejectedCallIds = [];
   final List<String> endedCallIds = [];
   final List<String> cancelledCallIds = [];
+
+  sdk.CallInitiationResponse nextInitiateResponse =
+      const sdk.CallInitiationResponse(
+        success: true,
+        message: 'Initiated',
+        data: sdk.InitiatedCall(
+          callId: 'call-123',
+          callerId: 'caller-1',
+          receiverId: 'receiver-1',
+          roomName: 'room-123',
+          status: 'ringing',
+        ),
+        statusCode: 200,
+      );
 
   sdk.CallAcceptResponse nextAcceptResponse = const sdk.CallAcceptResponse(
     success: true,
@@ -86,6 +123,21 @@ class _FakeSdkCallService extends sdk.CallService {
     ),
     statusCode: 200,
   );
+
+  @override
+  Future<sdk.CallInitiationResponse> initiateCall({
+    required String receiverId,
+    String? bearerToken,
+    String? userId,
+    String? baseUrl,
+    String? roomName,
+    String? participantName,
+    bool forceRefreshToken = false,
+    bool throwOnError = false,
+  }) async {
+    initiatedReceiverIds.add(receiverId);
+    return nextInitiateResponse;
+  }
 
   @override
   Future<sdk.CallAcceptResponse> acceptCall({
@@ -499,7 +551,7 @@ void main() {
     );
 
     testWidgets(
-      'onCallAccepted navigates to ActiveCallScreen even if room.connect times out',
+      'onCallAccepted stays on CallConnectionScreen if room.connect times out',
       (tester) async {
         final navKey = GlobalKey<NavigatorState>();
         CallService.instance.setNavigatorKey(navKey);
@@ -528,15 +580,16 @@ void main() {
         expect(fakeSdkCallService.acceptedCallIds, ['call-123']);
         expect(fakeLiveKit.connectCalls.length, 1);
         expect(CallService.instance.activeCallId, 'call-123');
-        expect(find.byType(ActiveCallScreen), findsOneWidget);
-        expect(find.text('Connection Failed'), findsOneWidget);
+        expect(find.byType(CallConnectionScreen), findsOneWidget);
+        expect(find.byType(ActiveCallScreen), findsNothing);
+        expect(find.text('Connection Failed'), findsNWidgets(2));
 
         await tester.pump(const Duration(seconds: 3));
       },
     );
 
     testWidgets(
-      'acceptCall from IncomingCallScreen navigates to ActiveCallScreen even if room.connect fails',
+      'acceptCall from IncomingCallScreen stays on CallConnectionScreen if room.connect fails',
       (tester) async {
         final navKey = GlobalKey<NavigatorState>();
         CallService.instance.setNavigatorKey(navKey);
@@ -574,9 +627,249 @@ void main() {
         expect(fakeLiveKit.connectCalls.length, 1);
         expect(CallService.instance.activeCallId, 'call-123');
         expect(find.byType(IncomingCallScreen), findsNothing);
-        expect(find.byType(ActiveCallScreen), findsOneWidget);
-        expect(find.text('Connection Failed'), findsOneWidget);
+        expect(find.byType(CallConnectionScreen), findsOneWidget);
+        expect(find.byType(ActiveCallScreen), findsNothing);
+        expect(find.text('Connection Failed'), findsNWidgets(2));
 
+        // Tapping Close ends the failed call and pops CallConnectionScreen
+        await tester.tap(find.text('Close'));
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(fakeSdkCallService.endedCallIds, ['call-123']);
+        expect(find.byType(CallConnectionScreen), findsNothing);
+
+        await tester.pump(const Duration(seconds: 3));
+      },
+    );
+
+    testWidgets(
+      'receiver shows CallConnectionScreen while connecting and navigates to ActiveCallScreen after connected',
+      (tester) async {
+        final navKey = GlobalKey<NavigatorState>();
+        CallService.instance.setNavigatorKey(navKey);
+        final connectCompleter = Completer<void>();
+        fakeLiveKit.nextConnectCompleter = connectCompleter;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: navKey,
+            home: const Scaffold(body: Text('Home')),
+          ),
+        );
+
+        final event = sdk.IncomingCallEvent(
+          callId: 'call-123',
+          callerId: 'caller-1',
+          receiverId: 'receiver-1',
+          roomName: 'room-123',
+          timestamp: DateTime.utc(2026, 12, 10),
+          callerName: 'Alice',
+        );
+
+        final acceptFuture = CallService.instance.acceptCall(event);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // While LiveKit connection is still in progress, stay on CallConnectionScreen
+        expect(find.byType(CallConnectionScreen), findsOneWidget);
+        expect(find.byType(ActiveCallScreen), findsNothing);
+        expect(find.text('Connecting...'), findsOneWidget);
+
+        // Complete the LiveKit connection -> transitions to ActiveCallScreen
+        connectCompleter.complete();
+        await acceptFuture;
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+
+        expect(find.byType(CallConnectionScreen), findsNothing);
+        expect(find.byType(ActiveCallScreen), findsOneWidget);
+
+        await tester.pump(const Duration(seconds: 3));
+      },
+    );
+
+    testWidgets(
+      'caller stays on CallConnectionScreen until receiver accepts and connects, then navigates to ActiveCallScreen',
+      (tester) async {
+        final navKey = GlobalKey<NavigatorState>();
+        CallService.instance.setNavigatorKey(navKey);
+        final remoteJoined = ValueNotifier<bool>(false);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: navKey,
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => CallConnectionScreen(
+                          call: fakeCall,
+                          isCaller: true,
+                          participantName: 'caller-1',
+                          remoteDisplayName: 'receiver-1',
+                          targetUserId: 'receiver-1',
+                          remoteParticipantListenable: remoteJoined,
+                          hasRemoteParticipantOverride: () =>
+                              remoteJoined.value,
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Call'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Call'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // Caller connected to room, waiting for receiver -> stays on CallConnectionScreen
+        expect(fakeSdkCallService.initiatedReceiverIds, ['receiver-1']);
+        expect(fakeLiveKit.connectCalls.length, 1);
+        expect(find.byType(CallConnectionScreen), findsOneWidget);
+        expect(find.byType(ActiveCallScreen), findsNothing);
+        expect(find.text('Ringing...'), findsOneWidget);
+
+        // Receiver accepts and connects -> caller transitions to ActiveCallScreen
+        remoteJoined.value = true;
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+
+        expect(find.byType(CallConnectionScreen), findsNothing);
+        expect(find.byType(ActiveCallScreen), findsOneWidget);
+
+        remoteJoined.dispose();
+        await tester.pump(const Duration(seconds: 3));
+      },
+    );
+
+    testWidgets(
+      'caller stays on CallConnectionScreen when call fails or times out',
+      (tester) async {
+        final navKey = GlobalKey<NavigatorState>();
+        CallService.instance.setNavigatorKey(navKey);
+        final remoteJoined = ValueNotifier<bool>(false);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: navKey,
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => CallConnectionScreen(
+                          call: fakeCall,
+                          isCaller: true,
+                          participantName: 'caller-1',
+                          remoteDisplayName: 'receiver-1',
+                          targetUserId: 'receiver-1',
+                          ringTimeout: const Duration(milliseconds: 100),
+                          remoteParticipantListenable: remoteJoined,
+                          hasRemoteParticipantOverride: () =>
+                              remoteJoined.value,
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Call'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Call'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.byType(CallConnectionScreen), findsOneWidget);
+        expect(find.byType(ActiveCallScreen), findsNothing);
+
+        // Trigger ring timeout
+        await tester.pump(const Duration(milliseconds: 150));
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(fakeSdkCallService.cancelledCallIds, ['call-123']);
+        expect(find.byType(CallConnectionScreen), findsOneWidget);
+        expect(find.byType(ActiveCallScreen), findsNothing);
+        expect(find.text('No Answer'), findsNWidgets(2));
+
+        await tester.tap(find.text('Close'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pump();
+        expect(find.byType(CallConnectionScreen), findsNothing);
+
+        remoteJoined.dispose();
+        await tester.pump(const Duration(seconds: 3));
+      },
+    );
+
+    testWidgets(
+      'caller Cancel Call on CallConnectionScreen cancels call and pops',
+      (tester) async {
+        final navKey = GlobalKey<NavigatorState>();
+        CallService.instance.setNavigatorKey(navKey);
+        final remoteJoined = ValueNotifier<bool>(false);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: navKey,
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => CallConnectionScreen(
+                          call: fakeCall,
+                          isCaller: true,
+                          participantName: 'caller-1',
+                          remoteDisplayName: 'receiver-1',
+                          targetUserId: 'receiver-1',
+                          remoteParticipantListenable: remoteJoined,
+                          hasRemoteParticipantOverride: () =>
+                              remoteJoined.value,
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Call'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Call'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(CallConnectionScreen), findsOneWidget);
+        expect(find.text('Ringing...'), findsOneWidget);
+
+        await tester.tap(find.text('Cancel Call'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pump();
+
+        expect(fakeSdkCallService.cancelledCallIds, ['call-123']);
+        expect(CallService.instance.activeCallId, isNull);
+        expect(find.byType(CallConnectionScreen), findsNothing);
+        expect(find.byType(ActiveCallScreen), findsNothing);
+
+        remoteJoined.dispose();
         await tester.pump(const Duration(seconds: 3));
       },
     );

@@ -6,6 +6,7 @@ import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:view360_call/view360_call.dart';
 import '../../../features/call/presentation/screen/active_call_screen.dart';
+import '../../../features/call/presentation/screen/call_connection_screen.dart';
 import '../../../features/call/presentation/screen/incoming_call_screen.dart';
 import '../constants/app_constants.dart';
 
@@ -23,8 +24,10 @@ class CallService extends ChangeNotifier {
   GlobalKey<NavigatorState>? _navigatorKey;
 
   bool _isIncomingScreenOpen = false;
+  bool _isConnectionScreenOpen = false;
   bool _isActiveScreenOpen = false;
   bool _isInitializing = false;
+  int _connectionRouteToken = 0;
   final Set<String> _suppressedEndedCallIds = {};
   final Set<String> _inFlightAcceptCallIds = {};
   Future<void>? _initFuture;
@@ -51,6 +54,12 @@ class CallService extends ChangeNotifier {
 
   /// Whether the SDK is currently initializing or registering the user.
   bool get isInitializing => _isInitializing;
+
+  /// Whether the intermediate connection screen is currently presented.
+  bool get isConnectionScreenOpen => _isConnectionScreenOpen;
+
+  /// Whether the active call screen is currently presented.
+  bool get isActiveScreenOpen => _isActiveScreenOpen;
 
   /// The registered/stored user ID from the active SDK instance, if available.
   String? get registeredUserId =>
@@ -114,7 +123,9 @@ class CallService extends ChangeNotifier {
     _activeCallId = activeCallId;
     _currentIncomingCall = null;
     _isIncomingScreenOpen = false;
+    _isConnectionScreenOpen = false;
     _isActiveScreenOpen = false;
+    _connectionRouteToken++;
     _inFlightAcceptCallIds.clear();
     _suppressedEndedCallIds.clear();
     if (call != null) {
@@ -289,7 +300,8 @@ class CallService extends ChangeNotifier {
       );
       log('[CallService] Call accepted: ${action.callId}');
       if (_inFlightAcceptCallIds.contains(action.callId) ||
-          (_activeCallId == action.callId && _isActiveScreenOpen)) {
+          (_activeCallId == action.callId &&
+              (_isActiveScreenOpen || _isConnectionScreenOpen))) {
         return;
       }
 
@@ -404,6 +416,7 @@ class CallService extends ChangeNotifier {
         _currentIncomingCall = null;
         clearActiveCallId(callId);
         _dismissIncomingCallScreen();
+        _dismissConnectionScreen();
         notifyListeners();
       }
     };
@@ -417,6 +430,7 @@ class CallService extends ChangeNotifier {
       _currentIncomingCall = null;
       clearActiveCallId(action.callId);
       _dismissIncomingCallScreen();
+      _dismissConnectionScreen();
       notifyListeners();
     };
 
@@ -431,6 +445,7 @@ class CallService extends ChangeNotifier {
       _currentIncomingCall = null;
       clearActiveCallId(action.callId);
       _dismissIncomingCallScreen();
+      _dismissConnectionScreen();
       _dismissActiveCallScreen();
       if (wasActiveCall) {
         suppressEndedNotification(action.callId);
@@ -464,7 +479,9 @@ class CallService extends ChangeNotifier {
   // --- UI Routing Helpers ---
 
   void _showIncomingCallScreen(IncomingCallEvent event) {
-    if (_isIncomingScreenOpen || _isActiveScreenOpen) {
+    if (_isIncomingScreenOpen ||
+        _isConnectionScreenOpen ||
+        _isActiveScreenOpen) {
       debugPrint(
         '[CallInvitation][CallService] Incoming or active screen already open, skipping navigation',
       );
@@ -508,27 +525,104 @@ class CallService extends ChangeNotifier {
     }
   }
 
-  void _showActiveCallScreen({
+  void _showConnectionScreen({
     required String callId,
     required String roomName,
     String? callerName,
   }) {
-    if (_isActiveScreenOpen) return;
+    if (_isConnectionScreenOpen || _isActiveScreenOpen) return;
 
     final nav = _navigatorKey?.currentState;
+    if (nav == null) {
+      log('[CallService] Navigator key not available for connection screen');
+      return;
+    }
+
+    final displayName = (callerName != null && callerName.trim().isNotEmpty)
+        ? callerName.trim()
+        : 'Caller';
+    final token = ++_connectionRouteToken;
+    _isConnectionScreenOpen = true;
+    nav
+        .push(
+          MaterialPageRoute(
+            builder: (context) => CallConnectionScreen(
+              call: _call!,
+              isCaller: false,
+              callId: callId,
+              participantName: _currentUserId,
+              remoteDisplayName: displayName,
+              roomName: roomName,
+            ),
+          ),
+        )
+        .then((_) {
+          if (_connectionRouteToken == token) {
+            _isConnectionScreenOpen = false;
+          }
+        });
+  }
+
+  /// Opens [CallConnectionScreen] for an outgoing call and waits until it closes
+  /// or transitions to [ActiveCallScreen].
+  Future<void> openOutgoingConnectionScreen({
+    required BuildContext context,
+    required View360Call call,
+    required String targetUserId,
+    required String participantName,
+  }) async {
+    if (_isConnectionScreenOpen || _isActiveScreenOpen) return;
+
+    final nav = _navigatorKey?.currentState ?? Navigator.of(context);
+    final token = ++_connectionRouteToken;
+    _isConnectionScreenOpen = true;
+    try {
+      await nav.push(
+        MaterialPageRoute(
+          builder: (context) => CallConnectionScreen(
+            call: call,
+            isCaller: true,
+            participantName: participantName,
+            remoteDisplayName: targetUserId,
+            targetUserId: targetUserId,
+          ),
+        ),
+      );
+    } finally {
+      if (_connectionRouteToken == token) {
+        _isConnectionScreenOpen = false;
+      }
+    }
+  }
+
+  /// Replaces [CallConnectionScreen] with [ActiveCallScreen] once the call is connected.
+  void transitionConnectionToActiveCall({
+    BuildContext? context,
+    required View360Call call,
+    required String callId,
+    required String participantName,
+    required String roomName,
+  }) {
+    if (_isActiveScreenOpen) return;
+
+    final nav =
+        _navigatorKey?.currentState ??
+        (context != null ? Navigator.of(context) : null);
     if (nav == null) {
       log('[CallService] Navigator key not available for active call screen');
       return;
     }
 
+    _connectionRouteToken++;
+    _isConnectionScreenOpen = false;
     _isActiveScreenOpen = true;
     nav
-        .push(
+        .pushReplacement(
           MaterialPageRoute(
             builder: (context) => ActiveCallScreen(
-              call: _call!,
+              call: call,
               callId: callId,
-              participantName: _currentUserId,
+              participantName: participantName,
               roomName: roomName,
             ),
           ),
@@ -536,6 +630,17 @@ class CallService extends ChangeNotifier {
         .then((_) {
           _isActiveScreenOpen = false;
         });
+  }
+
+  void _dismissConnectionScreen() {
+    if (_isConnectionScreenOpen) {
+      final nav = _navigatorKey?.currentState;
+      if (nav != null && nav.canPop()) {
+        nav.pop();
+      }
+      _connectionRouteToken++;
+      _isConnectionScreenOpen = false;
+    }
   }
 
   void _dismissActiveCallScreen() {
@@ -548,9 +653,9 @@ class CallService extends ChangeNotifier {
     }
   }
 
-  /// Navigates to [ActiveCallScreen] immediately after a call is accepted on
-  /// the backend, then connects to the LiveKit room so connection delays or
-  /// errors are surfaced inside [ActiveCallScreen] rather than blocking UI entry.
+  /// Navigates to [CallConnectionScreen] immediately after a call is accepted on
+  /// the backend, connects to the LiveKit room, and transitions to
+  /// [ActiveCallScreen] only after the connection succeeds.
   Future<void> _handleAcceptedCallConnection({
     required View360Call call,
     required AcceptedCall accepted,
@@ -572,7 +677,7 @@ class CallService extends ChangeNotifier {
         : fallbackRoomName;
 
     if (roomName.isNotEmpty) {
-      _showActiveCallScreen(
+      _showConnectionScreen(
         callId: activeCallId,
         roomName: roomName,
         callerName: callerName,
@@ -585,13 +690,26 @@ class CallService extends ChangeNotifier {
         accepted,
         fallbackRoomName: roomName,
       );
+
+      if (_activeCallId == activeCallId &&
+          _isConnectionScreenOpen &&
+          call.controller.state.status == View360CallStatus.connected &&
+          roomName.isNotEmpty) {
+        transitionConnectionToActiveCall(
+          call: call,
+          callId: activeCallId,
+          participantName: _currentUserId,
+          roomName: roomName,
+        );
+      }
+      notifyListeners();
     } catch (e, stackTrace) {
       log(
         '[CallService] Error connecting to accepted call room: $e',
         error: e,
         stackTrace: stackTrace,
       );
-      if (_activeCallId == activeCallId) {
+      if (_activeCallId == activeCallId && !_isConnectionScreenOpen) {
         showErrorFeedback(e.toString().replaceFirst('Exception: ', ''));
       }
       notifyListeners();
@@ -710,12 +828,18 @@ class CallService extends ChangeNotifier {
   }
 
   /// Ends the active call via `POST /api/calls/end` and disconnects from LiveKit.
-  Future<CallEndResponse?> endCall({String? callId}) async {
+  Future<CallEndResponse?> endCall({
+    String? callId,
+    bool dismissScreens = true,
+  }) async {
     final effectiveCallId = (callId != null && callId.trim().isNotEmpty)
         ? callId.trim()
         : _activeCallId;
     _activeCallId = null;
-    _dismissActiveCallScreen();
+    if (dismissScreens) {
+      _dismissConnectionScreen();
+      _dismissActiveCallScreen();
+    }
 
     CallEndResponse? res;
     if (_call != null) {

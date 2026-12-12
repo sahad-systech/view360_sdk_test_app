@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:developer';
 
 import 'package:material_ui/material_ui.dart';
@@ -6,9 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:view360_call/view360_call.dart' hide CallService;
 import '../../../../core/services/call_service.dart';
-import 'active_call_screen.dart';
-
-enum _WaitForReceiverResult { accepted, cancelled, timedOut, disconnected }
 
 class VoiceCallDemoScreen extends StatefulWidget {
   final String userName;
@@ -28,26 +24,29 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
 
   final _formKey = GlobalKey<FormState>();
 
-  static const Duration _ringTimeout = Duration(seconds: 45);
-
   bool _isConnecting = false;
-  bool _isRinging = false;
   bool _isRegisteringUser = false;
   String? _registeredUserId;
-  String? _activeCallId;
   View360CallStatus _connectionStatus = View360CallStatus.disconnected;
   String? _errorMessage;
-
-  Completer<_WaitForReceiverResult>? _waitForReceiverCompleter;
-  Timer? _ringTimeoutTimer;
-  VoidCallback? _roomListenerCleanup;
 
   @override
   void initState() {
     super.initState();
+    CallService.instance.addListener(_onCallServiceChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initCallService();
     });
+  }
+
+  void _onCallServiceChanged() {
+    if (!mounted) return;
+    final nextStatus = CallService.instance.state.status;
+    if (_connectionStatus != nextStatus) {
+      setState(() {
+        _connectionStatus = nextStatus;
+      });
+    }
   }
 
   Future<void> _initCallService() async {
@@ -92,135 +91,9 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
 
   @override
   void dispose() {
-    _completeWaiter(_WaitForReceiverResult.cancelled);
-    _cleanupWaitListeners();
-    final callId = _activeCallId;
-    _activeCallId = null;
-    CallService.instance.clearActiveCallId(callId);
-    if (_isConnecting || _isRinging) {
-      if (_isRinging && callId != null && callId.isNotEmpty) {
-        CallService.instance.call
-            ?.cancelCall(callId)
-            .then<void>((_) {}, onError: (_) {});
-      }
-      CallService.instance.call?.disconnect().catchError((_) {});
-    }
+    CallService.instance.removeListener(_onCallServiceChanged);
     _targetUserIdController.dispose();
     super.dispose();
-  }
-
-  void _completeWaiter(_WaitForReceiverResult result) {
-    final completer = _waitForReceiverCompleter;
-    if (completer != null && !completer.isCompleted) {
-      completer.complete(result);
-    }
-  }
-
-  void _cleanupWaitListeners() {
-    _ringTimeoutTimer?.cancel();
-    _ringTimeoutTimer = null;
-    _roomListenerCleanup?.call();
-    _roomListenerCleanup = null;
-  }
-
-  Future<_WaitForReceiverResult> _waitForReceiverToAccept(
-    View360Call call,
-  ) async {
-    final room = call.liveKitService.room;
-    if (room == null) {
-      return _WaitForReceiverResult.disconnected;
-    }
-
-    if (room.remoteParticipants.isNotEmpty) {
-      return _WaitForReceiverResult.accepted;
-    }
-
-    final completer = Completer<_WaitForReceiverResult>();
-    _waitForReceiverCompleter = completer;
-
-    void onRoomChanged() {
-      if (room.remoteParticipants.isNotEmpty) {
-        _completeWaiter(_WaitForReceiverResult.accepted);
-      } else if (call.liveKitService.room == null) {
-        _completeWaiter(_WaitForReceiverResult.disconnected);
-      }
-    }
-
-    void onControllerChanged() {
-      final status = call.controller.state.status;
-      if (status == View360CallStatus.disconnected ||
-          status == View360CallStatus.failed) {
-        _completeWaiter(_WaitForReceiverResult.disconnected);
-      }
-    }
-
-    room.addListener(onRoomChanged);
-    call.controller.addListener(onControllerChanged);
-
-    _roomListenerCleanup = () {
-      room.removeListener(onRoomChanged);
-      call.controller.removeListener(onControllerChanged);
-    };
-
-    _ringTimeoutTimer = Timer(_ringTimeout, () {
-      _completeWaiter(_WaitForReceiverResult.timedOut);
-    });
-
-    try {
-      return await completer.future;
-    } finally {
-      _cleanupWaitListeners();
-      if (identical(_waitForReceiverCompleter, completer)) {
-        _waitForReceiverCompleter = null;
-      }
-    }
-  }
-
-  Future<void> _cancelOutgoingCall() async {
-    _completeWaiter(_WaitForReceiverResult.cancelled);
-    _cleanupWaitListeners();
-
-    final call = CallService.instance.call;
-    final callId = _activeCallId;
-    _activeCallId = null;
-    CallService.instance.clearActiveCallId(callId);
-
-    if (mounted) {
-      setState(() {
-        _isConnecting = false;
-        _isRinging = false;
-        _connectionStatus = View360CallStatus.disconnected;
-        _errorMessage = null;
-      });
-    }
-
-    if (call != null) {
-      if (callId != null && callId.isNotEmpty) {
-        try {
-          final CallCancelResponse res = await call.cancelCall(callId);
-          if (res.success) {
-            debugPrint('Call cancelled at ${res.data?.endedAt}');
-          } else {
-            debugPrint('Cancel failed (${res.statusCode}): ${res.message}');
-            if (mounted && res.message.isNotEmpty) {
-              setState(() {
-                _errorMessage = res.message;
-              });
-            }
-          }
-        } catch (e) {
-          debugPrint('Cancel failed: $e');
-          if (mounted) {
-            setState(() {
-              _errorMessage = e.toString().replaceFirst('Exception: ', '');
-            });
-          }
-        }
-      }
-      try {
-        await call.disconnect();
-      } catch (_) {}
-    }
   }
 
   Future<void> _connectAndJoinRoom() async {
@@ -231,11 +104,8 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
       return;
     }
 
-    // 2. Set connecting and loading state
     setState(() {
       _isConnecting = true;
-      _isRinging = false;
-      _connectionStatus = View360CallStatus.connecting;
       _errorMessage = null;
     });
 
@@ -245,7 +115,7 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
       // Ensure required calling and notification permissions are granted
       await CallService.instance.requestPermissions();
 
-      // 3. Ensure user & SDK are initialized
+      // Ensure user & SDK are initialized
       if (_registeredUserId == null || !CallService.instance.isInitialized) {
         await _initCallService();
       }
@@ -254,147 +124,29 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
         throw Exception('Call service is not initialized');
       }
 
-      final String? userId = call.userId;
       final participantName =
-          userId ?? _registeredUserId ?? CallService.instance.currentUserId;
+          call.userId ??
+          _registeredUserId ??
+          CallService.instance.currentUserId;
 
-      // 4. Initiate the call via POST /api/calls/initiate and join the returned room
-      final res = await call.initiateCall(receiverId: targetUserId);
-      if (!res.success || res.data == null) {
-        final errorMsg = res.message.isNotEmpty
-            ? res.message
-            : 'Failed to initiate call';
-        debugPrint('Failed to initiate call: $errorMsg');
-        throw Exception(errorMsg);
-      }
-
-      final initiated = res.data!;
-      _activeCallId = initiated.callId;
-      CallService.instance.setActiveCallId(initiated.callId);
-      debugPrint('Call ID: ${initiated.callId}, status: ${initiated.status}');
-
-      final roomName = initiated.roomName.trim();
-      if (roomName.isEmpty) {
-        throw Exception('Call initiated without a valid room name');
-      }
-
-      // Join the LiveKit room created by /api/calls/initiate and wait for receiver to accept
-      await call.connect(
-        roomName: roomName,
-        participantName: call.userId ?? participantName,
-      );
-
-      if (!mounted) {
-        await call.disconnect();
-        return;
-      }
-
-      if (call.controller.state.status != View360CallStatus.connected) {
-        throw Exception(call.controller.state.error ?? 'Connection failed');
-      }
-
-      // 5. Wait until the receiver accepts (joins the room) before entering ActiveCallScreen
-      setState(() {
-        _isRinging = true;
-      });
-
-      final waitResult = await _waitForReceiverToAccept(call);
-
-      if (!mounted) {
-        try {
-          await call.disconnect();
-        } catch (_) {}
-        return;
-      }
-
-      switch (waitResult) {
-        case _WaitForReceiverResult.accepted:
-          setState(() {
-            _connectionStatus = View360CallStatus.connected;
-            _isConnecting = false;
-            _isRinging = false;
-          });
-
-          await Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => ActiveCallScreen(
-                call: call,
-                callId: initiated.callId,
-                participantName: call.userId ?? participantName,
-                roomName: roomName,
-              ),
-            ),
-          );
-
-          // Reset state after returning from call screen
-          _activeCallId = null;
-          CallService.instance.clearActiveCallId(initiated.callId);
-          if (mounted) {
-            setState(() {
-              _connectionStatus = View360CallStatus.disconnected;
-            });
-          }
-          break;
-
-        case _WaitForReceiverResult.cancelled:
-          _activeCallId = null;
-          CallService.instance.clearActiveCallId(initiated.callId);
-          setState(() {
-            _isConnecting = false;
-            _isRinging = false;
-            _connectionStatus = View360CallStatus.disconnected;
-          });
-          break;
-
-        case _WaitForReceiverResult.timedOut:
-          _activeCallId = null;
-          CallService.instance.clearActiveCallId(initiated.callId);
-          String timeoutMessage =
-              'No answer. The receiver did not accept the call.';
-          try {
-            final CallCancelResponse cancelRes =
-                await call.cancelCall(initiated.callId);
-            if (cancelRes.success) {
-              debugPrint('Call cancelled at ${cancelRes.data?.endedAt}');
-            } else {
-              debugPrint(
-                'Cancel failed (${cancelRes.statusCode}): ${cancelRes.message}',
-              );
-              if (cancelRes.message.isNotEmpty) {
-                timeoutMessage = cancelRes.message;
-              }
-            }
-          } catch (_) {}
-          try {
-            await call.disconnect();
-          } catch (_) {}
-          if (!mounted) return;
-          setState(() {
-            _isConnecting = false;
-            _isRinging = false;
-            _connectionStatus = View360CallStatus.disconnected;
-            _errorMessage = timeoutMessage;
-          });
-          break;
-
-        case _WaitForReceiverResult.disconnected:
-          throw Exception(
-            call.controller.state.error ??
-                'Call disconnected before receiver accepted',
-          );
-      }
-    } catch (e) {
-      log(e.toString());
-      _cleanupWaitListeners();
-      CallService.instance.clearActiveCallId(_activeCallId);
-      _activeCallId = null;
-      try {
-        await CallService.instance.call?.disconnect();
-      } catch (_) {}
       if (!mounted) return;
 
-      // Extract clear, informative error message
+      await CallService.instance.openOutgoingConnectionScreen(
+        context: context,
+        call: call,
+        targetUserId: targetUserId,
+        participantName: participantName,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _isConnecting = false;
+        _connectionStatus = CallService.instance.state.status;
+      });
+    } catch (e) {
+      log(e.toString());
+      if (!mounted) return;
+
       String message = e.toString().replaceFirst('Exception: ', '');
       if (message.startsWith('View360CallException: ')) {
         message = message.replaceFirst('View360CallException: ', '');
@@ -402,7 +154,6 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
 
       setState(() {
         _isConnecting = false;
-        _isRinging = false;
         _connectionStatus = View360CallStatus.failed;
         _errorMessage = message;
       });
@@ -552,59 +303,6 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
                             onFieldSubmitted: (_) => _connectAndJoinRoom(),
                           ),
 
-                          // Display Ringing Status while waiting for receiver to accept
-                          if (_isRinging) ...[
-                            const SizedBox(height: 18),
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEFF6FF),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: const Color(0xFFBFDBFE),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Color(0xFF2563EB),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'Ringing...',
-                                          style: GoogleFonts.inter(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: const Color(0xFF1E3A8A),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          'Waiting for ${_targetUserIdController.text.trim()} to accept the call.',
-                                          style: GoogleFonts.inter(
-                                            fontSize: 12,
-                                            color: const Color(0xFF1D4ED8),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-
                           // Display Useful Error Messages
                           if (_errorMessage != null) ...[
                             const SizedBox(height: 18),
@@ -614,47 +312,44 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
                           const Spacer(),
                           const SizedBox(height: 24),
 
-                          // Call / Cancel Button
+                          // Call Button
                           SizedBox(
                             width: double.infinity,
                             height: buttonHeight,
                             child: ElevatedButton(
-                              onPressed: _isRinging
-                                  ? _cancelOutgoingCall
-                                  : (_isConnecting
-                                        ? null
-                                        : _connectAndJoinRoom),
+                              onPressed: _isConnecting
+                                  ? null
+                                  : _connectAndJoinRoom,
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: _isRinging
-                                    ? const Color(0xFFDC2626)
-                                    : const Color(0xFF2563EB),
+                                backgroundColor: const Color(0xFF2563EB),
                                 disabledBackgroundColor: const Color(
                                   0xFF93C5FD,
                                 ),
                                 foregroundColor: Colors.white,
                                 elevation: 0,
-                                shadowColor:
-                                    (_isRinging
-                                            ? const Color(0xFFDC2626)
-                                            : const Color(0xFF2563EB))
-                                        .withValues(alpha: 0.3),
+                                shadowColor: const Color(
+                                  0xFF2563EB,
+                                ).withValues(alpha: 0.3),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(10),
                                 ),
                               ),
-                              child: _isRinging
+                              child: _isConnecting
                                   ? Row(
                                       mainAxisAlignment:
                                           MainAxisAlignment.center,
                                       children: [
-                                        const Icon(
-                                          Icons.call_end_rounded,
-                                          size: 20,
-                                          color: Colors.white,
+                                        const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.2,
+                                            color: Colors.white,
+                                          ),
                                         ),
-                                        const SizedBox(width: 10),
+                                        const SizedBox(width: 12),
                                         Text(
-                                          'Cancel Call',
+                                          'Calling...',
                                           style: GoogleFonts.inter(
                                             fontSize: (screenWidth * 0.042)
                                                 .clamp(15.0, 16.5),
@@ -665,43 +360,17 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
                                         ),
                                       ],
                                     )
-                                  : (_isConnecting
-                                        ? Row(
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.center,
-                                            children: [
-                                              const SizedBox(
-                                                width: 18,
-                                                height: 18,
-                                                child:
-                                                    CircularProgressIndicator(
-                                                      strokeWidth: 2.2,
-                                                      color: Colors.white,
-                                                    ),
-                                              ),
-                                              const SizedBox(width: 12),
-                                              Text(
-                                                'Calling...',
-                                                style: GoogleFonts.inter(
-                                                  fontSize:
-                                                      (screenWidth * 0.042)
-                                                          .clamp(15.0, 16.5),
-                                                  fontWeight: FontWeight.w600,
-                                                  letterSpacing: -0.2,
-                                                  color: Colors.white,
-                                                ),
-                                              ),
-                                            ],
-                                          )
-                                        : Text(
-                                            'Call User',
-                                            style: GoogleFonts.inter(
-                                              fontSize: (screenWidth * 0.042)
-                                                  .clamp(15.0, 16.5),
-                                              fontWeight: FontWeight.w600,
-                                              letterSpacing: -0.2,
-                                            ),
-                                          )),
+                                  : Text(
+                                      'Call User',
+                                      style: GoogleFonts.inter(
+                                        fontSize: (screenWidth * 0.042).clamp(
+                                          15.0,
+                                          16.5,
+                                        ),
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: -0.2,
+                                      ),
+                                    ),
                             ),
                           ),
                           const SizedBox(height: 16),
@@ -745,7 +414,9 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
         bg = const Color(0xFFFEF3C7);
         border = const Color(0xFFFDE68A);
         text = const Color(0xFFD97706);
-        label = _isRinging ? 'Ringing...' : 'Connecting...';
+        label = status == View360CallStatus.reconnecting
+            ? 'Reconnecting...'
+            : 'Connecting...';
         leading = const SizedBox(
           width: 9,
           height: 9,
