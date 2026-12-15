@@ -307,8 +307,6 @@ class _CallConnectionScreenState extends State<CallConnectionScreen>
     _cleanupWaitListeners();
 
     CallService.instance.transitionConnectionToActiveCall(
-      context: context,
-      call: widget.call,
       callId: callId,
       participantName: widget.participantName,
       roomName: roomName,

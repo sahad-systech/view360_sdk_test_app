@@ -131,9 +131,7 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
 
       if (!mounted) return;
 
-      await CallService.instance.openOutgoingConnectionScreen(
-        context: context,
-        call: call,
+      await CallService.instance.openOutgoingConnection(
         targetUserId: targetUserId,
         participantName: participantName,
       );

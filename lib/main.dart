@@ -1,7 +1,4 @@
-import 'dart:developer';
-
 import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,25 +11,8 @@ import 'features/Home/home_screen.dart';
 import 'features/chat/chat_screen.dart';
 import 'features/chat/presentation/providers/chat_provider.dart';
 import 'firebase_options.dart';
-import 'services/fcm_service.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
-
-@pragma('vm:entry-point')
-Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
-  if (Firebase.apps.isEmpty) {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
-  }
-  log(
-    '[CallInvitation][Background] FCM received: messageId=${message.messageId}, '
-    'isIncomingCall=${IncomingCallParser.isIncomingCall(message.data)}, '
-    'isCancelCall=${IncomingCallParser.isCancelCall(message.data)}, '
-    'data=${message.data}',
-  );
-  await View360Call.backgroundMessageHandler(message);
-}
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -40,11 +20,8 @@ void main() async {
   // 1. Initialize Firebase with current platform options
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
-  // 2. Register View360Call SDK background handler with trigger logging
-  FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
-
-  // 3. Initialize foreground & push notification presentation
-  await AppNotificationService.instance.initialize();
+  // 2. Register the SDK's background handler (push setup runs in CallService.initialize)
+  await View360Call.initializeBackgroundHandler();
 
   // 4. Initialize host services
   final prefs = await SharedPreferences.getInstance();
