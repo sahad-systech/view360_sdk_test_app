@@ -3,7 +3,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:view360_direct_chat_example/features/Aivoice/voice_agent.dart';
 import 'package:view360_direct_chat_example/features/call/presentation/screen/voice_call_demo_screen.dart';
 import 'package:view360_direct_chat_example/features/chat/pre_chat_screen.dart';
-import 'package:view360directchat/view360directchat.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -133,17 +132,17 @@ class HomeScreen extends StatelessWidget {
                     icon: Icons.call_rounded,
                     onTap: () => _showCallUserDialog(context),
                   ),
-                  const SizedBox(height: 16),
-                  _SolidButton(
-                    title: 'Direct Chat Screen',
-                    subtitle: 'Start chat without any pre chat form ',
-                    icon: Icons.chat,
-                    onTap: () => View360.openChat(
-                      context: context,
-                      userName: 'Sahad',
-                      userEmail: 'test@gmai.com',
-                    ),
-                  ),
+                  // const SizedBox(height: 16),
+                  // _SolidButton(
+                  //   title: 'Direct Chat Screen',
+                  //   subtitle: 'Start chat without any pre chat form ',
+                  //   icon: Icons.chat,
+                  //   onTap: () => View360.openChat(
+                  //     context: context,
+                  //     userName: 'Sahad',
+                  //     userEmail: 'test@gmai.com',
+                  //   ),
+                  // ),
                   const SizedBox(height: 48),
 
                   // Footer
@@ -258,7 +257,7 @@ class _FooterSection extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Text(
-                'POWERED BY VIEW360DIRECTCHAT',
+                'POWERED BY VIEW360',
                 style: GoogleFonts.inter(
                   fontSize: 10,
                   fontWeight: FontWeight.w600,

@@ -390,6 +390,7 @@ Widget buildFileWidget(String filePath) {
     future: SharedPreferences.getInstance().then(
       (prefs) => prefs.getString('mediaUrl'),
     ),
+
     builder: (context, snapshot) {
       final mediaUrl = snapshot.data ?? AppConstants.mediaUrl;
       final extension = filePath.split('.').last.toLowerCase();
@@ -407,7 +408,7 @@ Widget buildFileWidget(String filePath) {
         case 'png':
         case 'webp':
           return Padding(
-            padding: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.only(bottom: 5),
             child: InkWell(
               onTap: () => downloadAndOpenFile(
                 fullPath,
@@ -567,7 +568,7 @@ class _UserMessage extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: const BoxDecoration(
             color: Color(0xFF4B39C7),
             borderRadius: BorderRadius.only(
@@ -736,10 +737,20 @@ class _ChatInputAreaState extends State<_ChatInputArea> {
     if (_isPickerActive) return;
     _isPickerActive = true;
     try {
-      final XFile? image = await _picker.pickImage(source: source);
+      // Delay to allow PopupMenu to dismiss completely before opening picker
+      await Future.delayed(const Duration(milliseconds: 300));
+      final XFile? image = await _picker.pickImage(
+        source: source,
+        imageQuality: 85,
+      );
+      debugPrint('Picked image: ${image?.path}');
       if (image != null && mounted) {
         context.read<ChatProvider>().addAttachment(image.path);
       }
+    } on PlatformException catch (e) {
+      debugPrint('Image picker error: $e');
+    } catch (e) {
+      debugPrint('Image picker error: $e');
     } finally {
       _isPickerActive = false;
     }
@@ -797,236 +808,278 @@ class _ChatInputAreaState extends State<_ChatInputArea> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      color: Theme.of(context).scaffoldBackgroundColor, // Match background
+      color: Colors.grey.shade100, // Match background
       child: SafeArea(
         top: false,
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Consumer<ChatProvider>(
-              builder: (context, state, _) {
-                final isActiveChat = state.isActiveChat;
-                if (!isActiveChat) return const SizedBox.shrink();
-                return PopupMenuButton<String>(
-                  icon: Icon(
-                    Icons.add,
-                    color: isDark ? Colors.white : Colors.black,
-                    size: 20,
-                  ),
-                  onSelected: (value) {
-                    switch (value) {
-                      case 'camera':
-                        _pickImage(ImageSource.camera);
-                        break;
-                      case 'image':
-                        _pickImage(ImageSource.gallery);
-                        break;
-                      case 'audio':
-                        _pickAudio();
-                        break;
-                      case 'document':
-                        _pickDocument();
-                        break;
-                    }
-                  },
-                  itemBuilder: (context) => [
-                    PopupMenuItem(
-                      value: 'camera',
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.camera_alt,
-                            color: isDark ? Colors.white70 : Colors.black54,
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            'Camera',
-                            style: GoogleFonts.poppins(
-                              color: isDark ? Colors.white : Colors.black,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'image',
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.image,
-                            color: isDark ? Colors.white70 : Colors.black54,
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            'Image',
-                            style: GoogleFonts.poppins(
-                              color: isDark ? Colors.white : Colors.black,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'audio',
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.audiotrack,
-                            color: isDark ? Colors.white70 : Colors.black54,
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            'Audio',
-                            style: GoogleFonts.poppins(
-                              color: isDark ? Colors.white : Colors.black,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'document',
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.description,
-                            color: isDark ? Colors.white70 : Colors.black54,
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            'Document',
-                            style: GoogleFonts.poppins(
-                              color: isDark ? Colors.white : Colors.black,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Container(
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF2D3748) : Colors.white,
-                  borderRadius: BorderRadius.circular(30),
-                  boxShadow: [
-                    BoxShadow(
-                      color: isDark
-                          ? Colors.black.withValues(alpha: 0.3)
-                          : Colors.black.withValues(alpha: 0.05),
-                      blurRadius: 10,
-                      spreadRadius: 2,
-                    ),
-                  ],
-                ),
-                child: TextField(
-                  controller: _controller,
-                  style: GoogleFonts.poppins(
-                    fontSize: 14,
-                    color: isDark ? Colors.white : Colors.black,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: "Type a message...",
-                    hintStyle: GoogleFonts.poppins(color: Colors.grey.shade400),
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                  ),
-                  onSubmitted: (_) => _sendMessage(),
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Consumer<ChatProvider>(
-              builder: (context, state, _) {
-                final attachments = state.attachments;
-
-                if (attachments.isEmpty) return const SizedBox.shrink();
-
-                return Stack(
-                  alignment: Alignment.topRight,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4, top: 4),
-                      child: Icon(
-                        Icons.attach_file,
-                        size: 24,
-                        color: isDark ? Colors.white : const Color(0xFF001F3F),
-                      ),
-                    ),
-                    if (attachments.isNotEmpty) ...[
-                      Positioned(
-                        right: 1,
-                        bottom: 1,
-                        child: Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: const BoxDecoration(
-                            color: Colors.red,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Text(
-                            '${attachments.length}',
-                            style: GoogleFonts.poppins(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        top: 0,
-                        right: 0,
-                        child: GestureDetector(
-                          onTap: () {
-                            context.read<ChatProvider>().clearAttachments();
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.all(2),
-                            decoration: BoxDecoration(
-                              color: isDark ? Colors.white24 : Colors.black26,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.close,
-                              color: Colors.white,
-                              size: 12,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                );
-              },
-            ),
-            Consumer<ChatProvider>(
-              builder: (context, state, _) {
-                final isInQueue = state.isInQueue;
-
-                return isInQueue
-                    ? Icon(
-                        Icons.send,
-                        color: isDark ? Colors.white24 : Colors.grey,
+            _buildAttachmentPreview(isDark),
+            Row(
+              children: [
+                Consumer<ChatProvider>(
+                  builder: (context, state, _) {
+                    final isActiveChat = state.isActiveChat;
+                    if (!isActiveChat) return const SizedBox.shrink();
+                    return PopupMenuButton<String>(
+                      icon: Icon(
+                        Icons.add,
+                        color: isDark ? Colors.white : Colors.black,
                         size: 20,
-                      )
-                    : IconButton(
-                        icon: Icon(
-                          Icons.send,
-                          color: isDark ? Colors.white : Colors.black,
-                          size: 20,
+                      ),
+                      onSelected: (value) {
+                        switch (value) {
+                          case 'camera':
+                            _pickImage(ImageSource.camera);
+                            break;
+                          case 'image':
+                            _pickImage(ImageSource.gallery);
+                            break;
+                          case 'audio':
+                            _pickAudio();
+                            break;
+                          case 'document':
+                            _pickDocument();
+                            break;
+                        }
+                      },
+                      itemBuilder: (context) => [
+                        PopupMenuItem(
+                          value: 'camera',
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.camera_alt,
+                                color: isDark ? Colors.white70 : Colors.black54,
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                'Camera',
+                                style: GoogleFonts.poppins(
+                                  color: isDark ? Colors.white : Colors.black,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        onPressed: _sendMessage,
-                      );
-              },
+                        PopupMenuItem(
+                          value: 'image',
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.image,
+                                color: isDark ? Colors.white70 : Colors.black54,
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                'Image',
+                                style: GoogleFonts.poppins(
+                                  color: isDark ? Colors.white : Colors.black,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'audio',
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.audiotrack,
+                                color: isDark ? Colors.white70 : Colors.black54,
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                'Audio',
+                                style: GoogleFonts.poppins(
+                                  color: isDark ? Colors.white : Colors.black,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'document',
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.description,
+                                color: isDark ? Colors.white70 : Colors.black54,
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                'Document',
+                                style: GoogleFonts.poppins(
+                                  color: isDark ? Colors.white : Colors.black,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF2D3748) : Colors.white,
+                      borderRadius: BorderRadius.circular(30),
+                      boxShadow: [
+                        BoxShadow(
+                          color: isDark
+                              ? Colors.black.withValues(alpha: 0.3)
+                              : Colors.black.withValues(alpha: 0.05),
+                          blurRadius: 10,
+                          spreadRadius: 2,
+                        ),
+                      ],
+                    ),
+                    child: TextField(
+                      controller: _controller,
+                      style: GoogleFonts.poppins(
+                        fontSize: 14,
+                        color: isDark ? Colors.white : Colors.black,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: "Type a message...",
+                        hintStyle: GoogleFonts.poppins(
+                          color: Colors.grey.shade400,
+                        ),
+                        border: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                      ),
+                      onSubmitted: (_) => _sendMessage(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Consumer<ChatProvider>(
+                  builder: (context, state, _) {
+                    final isInQueue = state.isInQueue;
+
+                    return isInQueue
+                        ? Icon(
+                            Icons.send,
+                            color: isDark ? Colors.white24 : Colors.grey,
+                            size: 20,
+                          )
+                        : IconButton(
+                            icon: Icon(
+                              Icons.send,
+                              color: isDark ? Colors.white : Colors.black,
+                              size: 20,
+                            ),
+                            onPressed: _sendMessage,
+                          );
+                  },
+                ),
+              ],
             ),
           ],
         ),
       ),
+    );
+  }
+
+  static const _imageExtensions = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'heic'};
+
+  Widget _buildAttachmentPreview(bool isDark) {
+    return Consumer<ChatProvider>(
+      builder: (context, state, _) {
+        final attachments = state.attachments;
+        if (attachments.isEmpty) return const SizedBox.shrink();
+
+        return Container(
+          height: 88,
+          margin: const EdgeInsets.only(bottom: 8),
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: attachments.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (context, index) {
+              final path = attachments[index];
+              final ext = path.split('.').last.toLowerCase();
+              final isImage = _imageExtensions.contains(ext);
+
+              return Stack(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      width: 80,
+                      height: 80,
+                      margin: const EdgeInsets.only(top: 8, right: 8),
+                      color: isDark
+                          ? const Color(0xFF2D3748)
+                          : Colors.grey.shade200,
+                      child: isImage
+                          ? Image.file(
+                              File(path),
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) =>
+                                  const Icon(Icons.broken_image),
+                            )
+                          : Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.insert_drive_file,
+                                  color: isDark
+                                      ? Colors.white70
+                                      : Colors.black54,
+                                ),
+                                const SizedBox(height: 4),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                  ),
+                                  child: Text(
+                                    path.split('/').last,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.poppins(
+                                      fontSize: 10,
+                                      color: isDark
+                                          ? Colors.white
+                                          : Colors.black87,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+                  ),
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: GestureDetector(
+                      onTap: () =>
+                          context.read<ChatProvider>().removeAttachment(index),
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: const BoxDecoration(
+                          color: Colors.black54,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.close,
+                          color: Colors.white,
+                          size: 14,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }

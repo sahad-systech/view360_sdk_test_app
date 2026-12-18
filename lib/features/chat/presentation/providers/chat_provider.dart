@@ -33,6 +33,12 @@ class ChatProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  void removeAttachment(int index) {
+    if (index < 0 || index >= attachments.length) return;
+    attachments.removeAt(index);
+    notifyListeners();
+  }
+
   void clearAttachments() {
     attachments.clear();
     notifyListeners();
