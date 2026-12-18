@@ -33,8 +33,12 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>This app uses the camera so you can take photos and send them as attachments in chat.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Microphone access is required for AI voice calls.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>This app accesses your photo library so you can choose images to send as attachments in chat.</string>
 	<key>NSUserTrackingUsageDescription</key>
 	<string>We need your permission to send notifications for chat updates.</string>
 	<key>UIApplicationSceneManifest</key>
@@ -65,7 +69,6 @@
 		<string>fetch</string>
 		<string>remote-notification</string>
 		<string>audio</string>
-		<string>processing</string>
 		<string>voip</string>
 	</array>
 	<key>UILaunchStoryboardName</key>
@@ -75,8 +78,6 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
