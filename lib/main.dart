@@ -56,6 +56,22 @@ void main() async {
       child: MyApp(hasActiveChatSession: hasActiveChatSession),
     ),
   );
+
+  // 6. If a call user is already registered, start the call SDK now rather than
+  // waiting for VoiceCallDemoScreen. This attaches the CallKit listeners and
+  // replays a call accepted from the lock screen / CallKit UI while the app was
+  // terminated, which navigates to the call screen. Runs after the first frame
+  // so the root navigator exists.
+  final storedCallUserId = prefs.getString('view360_user_id');
+  if (storedCallUserId != null && storedCallUserId.isNotEmpty) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      CallService.instance.initialize(
+        userId: storedCallUserId,
+        registerUserOnInit: false,
+        requestPermissionsOnInit: false,
+      );
+    });
+  }
 }
 
 class MyApp extends StatelessWidget {
