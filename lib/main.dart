@@ -1,4 +1,10 @@
 import 'package:firebase_core/firebase_core.dart';
+// The view360directchat SDK builds its UI with flutter/material.dart, which
+// looks up Flutter's own MaterialLocalizations (not material_ui's).
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart'
+    as flutter_material
+    show DefaultMaterialLocalizations;
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -84,6 +90,9 @@ class MyApp extends StatelessWidget {
     return MaterialApp(
       navigatorKey: rootNavigatorKey,
       debugShowCheckedModeBanner: false,
+      localizationsDelegates: const [
+        flutter_material.DefaultMaterialLocalizations.delegate,
+      ],
       title: 'View360 Direct Chat Example',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
