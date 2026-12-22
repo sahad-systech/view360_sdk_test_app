@@ -20,11 +20,6 @@ import 'firebase_options.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
-/// Entry point for the headless engine AppDelegate starts when a VoIP push
-/// arrives before the UI engine exists. It only hosts the CallKit plugin.
-@pragma('vm:entry-point')
-void voipBackgroundMain() {}
-
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
