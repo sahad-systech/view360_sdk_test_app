@@ -42,12 +42,12 @@ dependencies:
   view360directchat:
     ^2.2.0
     # path: ../../view360directchat
-  # view360_call:
-  #   path: "/Users/sahad/syscare-team/sdk/view360_callsdk"
   view360_call:
-    git:
-      url: https://github.com/sahad-systech/view360_callsdk.git
-      ref: main
+    path: "/Users/sahad/syscare-team/sdk/call/view360_callsdk"
+  # view360_call:
+  #   git:
+  #     url: https://github.com/sahad-systech/view360_callsdk.git
+  #     ref: main
   shared_preferences: ^2.5.5
   image_picker: ^1.2.3
   file_picker: ^13.1.0

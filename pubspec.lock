@@ -1301,11 +1301,9 @@ packages:
   view360_call:
     dependency: "direct main"
     description:
-      path: "."
-      ref: main
-      resolved-ref: a88e0f5c59d1c2bcf462a0385f0d8e7482c58594
-      url: "https://github.com/sahad-systech/view360_callsdk.git"
-    source: git
+      path: "/Users/sahad/syscare-team/sdk/call/view360_callsdk"
+      relative: false
+    source: path
     version: "0.0.1"
   view360directchat:
     dependency: "direct main"
