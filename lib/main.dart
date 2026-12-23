@@ -8,7 +8,6 @@ import 'package:flutter/material.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:view360_call/view360_call.dart' hide CallService;
 import 'package:view360directchat/view360directchat.dart';
 
 import 'core/constants/app_constants.dart';
@@ -26,10 +25,7 @@ void main() async {
   // 1. Initialize Firebase with current platform options
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
-  // 2. Register the SDK's background handler (push setup runs in CallService.initialize)
-  await View360Call.initializeBackgroundHandler();
-
-  // 4. Initialize host services
+  // 2. Initialize host services
   final prefs = await SharedPreferences.getInstance();
   final hasActiveChatSession = prefs.getBool('hasActiveChatSession') ?? false;
 
@@ -39,9 +35,6 @@ void main() async {
       appId: AppConstants.chatAppId,
     ),
   );
-
-  // 5. Configure CallService with root navigator key (initialized in VoiceCallDemoScreen)
-  CallService.instance.setNavigatorKey(rootNavigatorKey);
 
   runApp(
     MultiProvider(
@@ -58,21 +51,10 @@ void main() async {
     ),
   );
 
-  // 6. If a call user is already registered, start the call SDK now rather than
-  // waiting for VoiceCallDemoScreen. This attaches the CallKit listeners and
-  // replays a call accepted from the lock screen / CallKit UI while the app was
-  // terminated, which navigates to the call screen. Runs after the first frame
-  // so the root navigator exists.
-  final storedCallUserId = prefs.getString('view360_user_id');
-  if (storedCallUserId != null && storedCallUserId.isNotEmpty) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      CallService.instance.initialize(
-        userId: storedCallUserId,
-        registerUserOnInit: false,
-        requestPermissionsOnInit: false,
-      );
-    });
-  }
+  // 3. Start the call SDK: background handler, navigator key, and restoring a
+  // previously registered user (replays a call accepted from the lock screen
+  // while the app was terminated).
+  await CallService.instance.start(navigatorKey: rootNavigatorKey);
 }
 
 class MyApp extends StatelessWidget {

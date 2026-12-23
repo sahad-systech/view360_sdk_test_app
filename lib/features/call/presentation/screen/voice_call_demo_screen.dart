@@ -58,7 +58,6 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
 
     await CallService.instance.initialize(
       registerUserOnInit: true,
-      requestPermissionsOnInit: true,
       userName: widget.userName,
       userEmail: widget.userEmail,
     );
@@ -112,9 +111,6 @@ class _VoiceCallDemoScreenState extends State<VoiceCallDemoScreen> {
     final targetUserId = _targetUserIdController.text.trim();
 
     try {
-      // Ensure required calling and notification permissions are granted
-      await CallService.instance.requestPermissions();
-
       // Ensure user & SDK are initialized
       if (_registeredUserId == null || !CallService.instance.isInitialized) {
         await _initCallService();

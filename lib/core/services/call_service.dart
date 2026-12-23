@@ -1,4 +1,3 @@
-import 'package:flutter/widgets.dart';
 import 'package:view360_call/view360_call.dart' hide CallService;
 
 import '../constants/app_constants.dart';
@@ -7,8 +6,7 @@ import '../constants/app_constants.dart';
 /// the call screens (incoming, connecting, in-call) live in the SDK.
 class CallService extends View360CallManager {
   CallService._internal(View360DefaultCallUi ui)
-    : _ui = ui,
-      super(
+    : super(
         ui: ui,
         serverUrl: AppConstants.defaultLiveKitUrl,
         apiBaseUrl: AppConstants.defaultTokenServerUrl,
@@ -18,11 +16,4 @@ class CallService extends View360CallManager {
   static final CallService instance = CallService._internal(
     View360DefaultCallUi(),
   );
-
-  final View360DefaultCallUi _ui;
-
-  /// Assigns the root navigator used to present call screens.
-  void setNavigatorKey(GlobalKey<NavigatorState> key) {
-    _ui.navigatorKey = key;
-  }
 }
